@@ -45,10 +45,24 @@ export interface RecentItem {
   createdAt: number;
 }
 
+export type PhotoSheetPaper = "A4" | "A3" | "A5" | "Letter" | "Legal" | "4x6" | "5x7" | "6x8" | "8x10";
+
+export interface PhotoSheetPrefs {
+  paper: PhotoSheetPaper;
+  orientation: "portrait" | "landscape";
+  perPage: 2 | 4 | 6 | 9 | 16;
+  gap: number;
+  fit: "fit" | "crop";
+  cutLines: boolean;
+  autoRotate: boolean;
+  advancedMode: boolean;
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   print: PrintPrefs;
   quickMoney: number[];
+  photoSheet: PhotoSheetPrefs;
 }
 
 export interface AppData {
@@ -99,6 +113,8 @@ const DEFAULT_RESOURCES: ResourceLink[] = [
   { id: "res-pdfsam-basic", name: "PDFsam Basic", url: "https://pdfsam.org/pdfsam-basic/", category: "PDF", note: "Merge, split, extract, rotate, and reorder PDF pages." },
   { id: "res-qpdf", name: "qpdf", url: "https://qpdf.sourceforge.io/", category: "PDF", note: "Command-line PDF inspection and transformation utility." },
   { id: "res-ghostscript", name: "Ghostscript", url: "https://ghostscript.readthedocs.io/", category: "PDF", note: "PDF and PostScript processing tools for advanced print workflows." },
+  { id: "res-pdfgear-add-pages", name: "PDFgear · Add Pages to PDF", url: "https://www.pdfgear.com/add-pages-to-pdf/", category: "PDF", note: "Insert and reorder PDF pages, images, or blank pages in one workflow." },
+  { id: "res-deshkit-photo-sheet", name: "DeshKit · Photos to A4 Sheet", url: "https://deshkit.com/photos-to-a4-sheet/", category: "Image", note: "Arrange multiple photos on printable paper sizes and export through the browser print dialog." },
   { id: "res-lightshot", name: "Lightshot Screenshot", url: "https://app.prntscr.com/", category: "Utility" },
   { id: "res-qrconvert", name: "QR Code Generator", url: "https://www.qr-code-generator.com/", category: "Utility" },
 ];
@@ -116,6 +132,8 @@ const CURATED_PRINT_RESOURCE_IDS = new Set([
   "res-pdfsam-basic",
   "res-qpdf",
   "res-ghostscript",
+  "res-pdfgear-add-pages",
+  "res-deshkit-photo-sheet",
 ]);
 
 const DEFAULT_FAVORITES: Favorite[] = [
@@ -133,6 +151,16 @@ const DEFAULT_SETTINGS: AppSettings = {
     background: "#FFFFFF",
   },
   quickMoney: DEFAULT_QUICK_MONEY,
+  photoSheet: {
+    paper: "A4",
+    orientation: "portrait",
+    perPage: 4,
+    gap: 3,
+    fit: "fit",
+    cutLines: true,
+    autoRotate: false,
+    advancedMode: false,
+  },
 };
 
 const DEFAULT_DATA: AppData = {
@@ -148,13 +176,13 @@ function read(): AppData {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) {
-      localStorage.setItem(RESOURCE_CATALOG_VERSION_KEY, "2");
+      localStorage.setItem(RESOURCE_CATALOG_VERSION_KEY, "3");
       return structuredClone(DEFAULT_DATA);
     }
     const parsed = JSON.parse(raw) as Partial<AppData>;
     const savedResources = parsed.resources;
     let resources = savedResources ?? DEFAULT_RESOURCES;
-    if (localStorage.getItem(RESOURCE_CATALOG_VERSION_KEY) !== "2") {
+    if (localStorage.getItem(RESOURCE_CATALOG_VERSION_KEY) !== "3") {
       if (savedResources?.length) {
         resources = [
           ...savedResources,
@@ -165,7 +193,7 @@ function read(): AppData {
           ),
         ];
       }
-      localStorage.setItem(RESOURCE_CATALOG_VERSION_KEY, "2");
+      localStorage.setItem(RESOURCE_CATALOG_VERSION_KEY, "3");
     }
     // Merge defaults to be forwards-compatible
     return {
@@ -173,6 +201,7 @@ function read(): AppData {
         ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}),
         print: { ...DEFAULT_SETTINGS.print, ...(parsed.settings?.print ?? {}) },
         quickMoney: parsed.settings?.quickMoney ?? DEFAULT_SETTINGS.quickMoney,
+        photoSheet: { ...DEFAULT_SETTINGS.photoSheet, ...(parsed.settings?.photoSheet ?? {}) },
       },
       services: parsed.services && parsed.services.length ? parsed.services : DEFAULT_SERVICES,
       favorites: parsed.favorites ?? DEFAULT_FAVORITES,
@@ -224,7 +253,8 @@ export const storage = {
       this.setAll({
         settings: {
           ...DEFAULT_SETTINGS, ...parsed.settings,
-          print: { ...DEFAULT_SETTINGS.print, ...(parsed.settings?.print ?? {}) }
+          print: { ...DEFAULT_SETTINGS.print, ...(parsed.settings?.print ?? {}) },
+          photoSheet: { ...DEFAULT_SETTINGS.photoSheet, ...(parsed.settings?.photoSheet ?? {}) },
         },
         services: Array.isArray(parsed.services) ? parsed.services : DEFAULT_SERVICES,
         favorites: Array.isArray(parsed.favorites) ? parsed.favorites : DEFAULT_FAVORITES,

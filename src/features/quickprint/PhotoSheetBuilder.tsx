@@ -1,0 +1,575 @@
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { createPortal } from "react-dom";
+import { Icon } from "../../lib/icons";
+import { useStorage } from "../../lib/storage-hooks";
+import type { PhotoSheetPrefs } from "../../lib/storage";
+import { useI18n } from "../../lib/i18n";
+
+interface PhotoImage {
+  id: string;
+  name: string;
+  src: string;
+  width: number;
+  height: number;
+}
+
+const PAPER_MM: Record<PhotoSheetPrefs["paper"], { width: number; height: number }> = {
+  A4: { width: 210, height: 297 },
+  A3: { width: 297, height: 420 },
+  A5: { width: 148, height: 210 },
+  Letter: { width: 215.9, height: 279.4 },
+  Legal: { width: 215.9, height: 355.6 },
+  "4x6": { width: 101.6, height: 152.4 },
+  "5x7": { width: 127, height: 177.8 },
+  "6x8": { width: 152.4, height: 203.2 },
+  "8x10": { width: 203.2, height: 254 },
+};
+
+const PER_PAGE = [2, 4, 6, 9, 16] as const;
+
+function makeId() {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2, 10);
+}
+
+function readPhoto(file: File): Promise<PhotoImage> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read image"));
+    reader.onload = () => {
+      const src = String(reader.result ?? "");
+      const image = new Image();
+      image.onerror = () => reject(new Error("Could not decode image"));
+      image.onload = () => resolve({
+        id: makeId(),
+        name: file.name || "image",
+        src,
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+      });
+      image.src = src;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function escapeAttribute(value: string) {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function gridColumns(perPage: PhotoSheetPrefs["perPage"], orientation: PhotoSheetPrefs["orientation"]) {
+  if (perPage === 2) return orientation === "portrait" ? 1 : 2;
+  if (perPage === 6) return orientation === "portrait" ? 2 : 3;
+  return Math.sqrt(perPage);
+}
+
+function shouldRotate(image: PhotoImage, cellWidth: number, cellHeight: number, enabled: boolean) {
+  if (!enabled || !image.width || !image.height) return false;
+  const imageRatio = image.width / image.height;
+  const slotRatio = cellWidth / cellHeight;
+  const normalDifference = Math.abs(Math.log(slotRatio / imageRatio));
+  const rotatedDifference = Math.abs(Math.log(slotRatio / (1 / imageRatio)));
+  return rotatedDifference + 0.02 < normalDifference;
+}
+
+function PhotoCell({
+  image,
+  cellWidth,
+  cellHeight,
+  fit,
+  autoRotate,
+  cutLines,
+  emptyLabel,
+}: {
+  image?: PhotoImage;
+  cellWidth: number;
+  cellHeight: number;
+  fit: PhotoSheetPrefs["fit"];
+  autoRotate: boolean;
+  cutLines: boolean;
+  emptyLabel: string;
+}) {
+  const rotated = image ? shouldRotate(image, cellWidth, cellHeight, autoRotate) : false;
+  return (
+    <div
+      className="relative min-w-0 min-h-0 overflow-hidden flex items-center justify-center"
+      style={{
+        aspectRatio: cellWidth + " / " + cellHeight,
+        border: cutLines ? "1px solid #92979d" : "1px dashed #c8cdd1",
+        background: "#fff",
+      }}
+      title={image?.name ?? emptyLabel}
+    >
+      {image ? (
+        <img
+          src={image.src}
+          alt={image.name}
+          draggable={false}
+          className="block max-w-none max-h-none"
+          style={{
+            width: rotated ? (cellHeight / cellWidth * 100) + "%" : "100%",
+            height: rotated ? (cellWidth / cellHeight * 100) + "%" : "100%",
+            objectFit: fit === "fit" ? "contain" : "cover",
+            transform: rotated ? "rotate(90deg)" : "none",
+            flex: "none",
+          }}
+        />
+      ) : (
+        <span className="text-[10px] text-slate-400 select-none">{emptyLabel}</span>
+      )}
+    </div>
+  );
+}
+
+export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { data, update } = useStorage();
+  const { t } = useI18n();
+  const settings = data.settings.photoSheet;
+  const [images, setImages] = useState<PhotoImage[]>([]);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [dragOver, setDragOver] = useState(false);
+  const [isPrinting, setIsPrinting] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isPrinting) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, isPrinting, onClose]);
+
+  const updatePrefs = (patch: Partial<PhotoSheetPrefs>) => {
+    update((current) => ({
+      ...current,
+      settings: {
+        ...current.settings,
+        photoSheet: { ...current.settings.photoSheet, ...patch },
+      },
+    }));
+  };
+
+  const paperBase = PAPER_MM[settings.paper] ?? PAPER_MM.A4;
+  const paperWidth = settings.orientation === "portrait" ? paperBase.width : paperBase.height;
+  const paperHeight = settings.orientation === "portrait" ? paperBase.height : paperBase.width;
+  const columns = gridColumns(settings.perPage, settings.orientation);
+  const rows = Math.ceil(settings.perPage / columns);
+  const pageCount = Math.ceil(images.length / settings.perPage);
+  const currentImages = images.slice(pageIndex * settings.perPage, (pageIndex + 1) * settings.perPage);
+  const innerWidth = paperWidth - 10;
+  const innerHeight = paperHeight - 10;
+  const gap = settings.advancedMode ? Math.max(0, Math.min(20, settings.gap)) : 3;
+  const cellWidth = (innerWidth - gap * (columns - 1)) / columns;
+  const cellHeight = (innerHeight - gap * (rows - 1)) / rows;
+  const pageNumbers = useMemo(() => Array.from({ length: pageCount }, (_, index) => index), [pageCount]);
+
+  const addFiles = async (files: File[]) => {
+    const selected = files.filter((file) => file.type.startsWith("image/"));
+    if (!selected.length) return;
+    const loaded = (await Promise.all(selected.map((file) => readPhoto(file).catch(() => null))))
+      .filter((item): item is PhotoImage => item !== null);
+    if (!loaded.length) return;
+
+    setImages((current) => [...current, ...loaded]);
+    setPageIndex((current) => Math.min(current, Math.floor((images.length + loaded.length - 1) / settings.perPage)));
+  };
+
+  const moveImage = (from: number, to: number) => {
+    setImages((current) => {
+      if (to < 0 || to >= current.length || from === to) return current;
+      const next = [...current];
+      const [moving] = next.splice(from, 1);
+      next.splice(to, 0, moving);
+      return next;
+    });
+  };
+
+  const removeImage = (index: number) => {
+    const nextLength = Math.max(0, images.length - 1);
+    setImages((current) => current.filter((_, itemIndex) => itemIndex !== index));
+    setPageIndex((page) => Math.min(page, Math.max(0, Math.ceil(nextLength / settings.perPage) - 1)));
+  };
+
+  const handleInput = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    if (files.length) void addFiles(files);
+    event.target.value = "";
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragOver(false);
+    const files = Array.from(event.dataTransfer.files ?? []);
+    if (files.length) {
+      void addFiles(files);
+      return;
+    }
+    const sourceValue = event.dataTransfer.getData("text/photo-sheet-index");
+    const targetValue = event.currentTarget.getAttribute("data-drop-index");
+    if (!sourceValue || targetValue === null) return;
+    const source = Number(sourceValue);
+    const target = Number(targetValue);
+    if (Number.isInteger(source) && Number.isInteger(target)) moveImage(source, target);
+  };
+
+  const printSheets = async () => {
+    if (!images.length || isPrinting) return;
+    setIsPrinting(true);
+
+    const frame = document.createElement("iframe");
+    frame.title = t("photoSheet");
+    frame.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;border:0;opacity:0;pointer-events:none;z-index:2147483647;";
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    document.body.appendChild(frame);
+
+    const printWindow = frame.contentWindow;
+    const printDocument = frame.contentDocument;
+    if (!printWindow || !printDocument) {
+      frame.remove();
+      setIsPrinting(false);
+      return;
+    }
+
+    const pages: string[] = [];
+    for (let page = 0; page < pageCount; page += 1) {
+      const pageImages = images.slice(page * settings.perPage, (page + 1) * settings.perPage);
+      const cells = Array.from({ length: settings.perPage }, (_, index) => {
+        const image = pageImages[index];
+        if (!image) {
+          return "<div class=\"photo-cell empty\" aria-hidden=\"true\"></div>";
+        }
+        const rotated = shouldRotate(image, cellWidth, cellHeight, settings.advancedMode && settings.autoRotate);
+        const imageWidth = rotated ? (cellHeight / cellWidth * 100) : 100;
+        const imageHeight = rotated ? (cellWidth / cellHeight * 100) : 100;
+        const imageStyle = "width:" + imageWidth + "%;height:" + imageHeight + "%;object-fit:" + (settings.fit === "fit" ? "contain" : "cover") + ";transform:" + (rotated ? "rotate(90deg)" : "none") + ";display:block;max-width:none;max-height:none;";
+        return "<div class=\"photo-cell" + (settings.cutLines ? " cut-lines" : "") + "\"><img src=\"" + image.src + "\" alt=\"" + escapeAttribute(image.name) + "\" style=\"" + imageStyle + "\"></div>";
+      }).join("");
+      pages.push("<section class=\"sheet-page\"><div class=\"sheet-grid\">" + cells + "</div></section>");
+    }
+
+    const printStyles =
+      "@page{size:" + paperWidth + "mm " + paperHeight + "mm;margin:0}" +
+      "*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}" +
+      "html,body{margin:0!important;padding:0!important;width:" + paperWidth + "mm;background:#fff!important}" +
+      "body{font-family:Arial,sans-serif}" +
+      ".sheet-page{width:" + paperWidth + "mm;height:" + paperHeight + "mm;padding:5mm;overflow:hidden;break-after:page;page-break-after:always;background:#fff}" +
+      ".sheet-page:last-child{break-after:auto;page-break-after:auto}" +
+      ".sheet-grid{width:100%;height:100%;display:grid;grid-template-columns:repeat(" + columns + ",minmax(0,1fr));grid-template-rows:repeat(" + rows + ",minmax(0,1fr));column-gap:" + gap + "mm;row-gap:" + gap + "mm}" +
+      ".photo-cell{min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#fff;border:1px solid transparent}" +
+      ".photo-cell.cut-lines{border:.18mm solid #777}" +
+      ".photo-cell.empty{border:1px dashed #d7dce0;background:#fafafa}" +
+      ".photo-cell img{display:block}" +
+      "@media screen{body{background:#fff}}";
+
+    printDocument.open();
+    printDocument.write("<!doctype html><html><head><meta charset=\"utf-8\"><title>" + t("photoSheet") + "</title><style>" + printStyles + "</style></head><body>" + pages.join("") + "</body></html>");
+    printDocument.close();
+
+    try {
+      await Promise.all(Array.from(printDocument.images).map((image) => {
+        if (typeof image.decode === "function") return image.decode().catch(() => undefined);
+        if (image.complete) return Promise.resolve();
+        return new Promise<void>((resolve) => {
+          image.addEventListener("load", () => resolve(), { once: true });
+          image.addEventListener("error", () => resolve(), { once: true });
+        });
+      }));
+    } catch {
+      // Continue to print even if a browser cannot decode an image.
+    }
+
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      if (frame.isConnected) frame.remove();
+      setIsPrinting(false);
+    };
+
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())));
+    printWindow.addEventListener("afterprint", cleanup, { once: true });
+    window.addEventListener("afterprint", cleanup, { once: true });
+    printWindow.focus();
+    try {
+      printWindow.print();
+    } catch {
+      cleanup();
+      window.print();
+    }
+    window.setTimeout(cleanup, 120000);
+  };
+
+  if (!open) return null;
+
+  const printLabel = t("photoSheetPrint").replace("{pages}", String(pageCount));
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[100] backdrop flex items-center justify-center p-2 md:p-5"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("photoSheet")}
+      onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
+      onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOver(false); }}
+      onDrop={handleDrop}
+    >
+      <div className="w-full max-w-[1120px] max-h-[96dvh] overflow-hidden flex flex-col rounded-2xl border shadow-2xl" style={{ background: "var(--canvas)", borderColor: "var(--line)" }}>
+        <header className="px-4 md:px-5 py-3 border-b flex items-center gap-3 shrink-0" style={{ borderColor: "var(--line)", background: "var(--surface)" }}>
+          <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ background: "rgba(156,28,38,.09)", color: "var(--brand)" }}>
+            <Icon name="image" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-semibold text-base">{t("photoSheet")}</h2>
+            <p className="text-xs text-muted">{t("photoSheetHint")}</p>
+          </div>
+          {images.length > 0 && (
+            <button className="btn btn-secondary !py-2 !px-3 text-xs" onClick={() => inputRef.current?.click()}>
+              <Icon name="plus" /> {t("addPhotos")}
+            </button>
+          )}
+          <button className="btn btn-ghost !p-2" onClick={onClose} aria-label={t("close")} disabled={isPrinting}><Icon name="xmark" /></button>
+        </header>
+
+        <div className="min-h-0 overflow-y-auto p-3 md:p-5">
+          {images.length === 0 ? (
+            <div className={"min-h-[390px] rounded-2xl border-2 border-dashed flex flex-col items-center justify-center text-center p-6 transition-snappy " + (dragOver ? "border-[color:var(--brand)] bg-[rgba(156,28,38,.05)]" : "border-[color:var(--line)]")} style={{ background: dragOver ? undefined : "var(--surface)" }}>
+              <div className="w-16 h-16 rounded-2xl flex items-center justify-center mb-4" style={{ background: "rgba(156,28,38,.08)", color: "var(--brand)" }}>
+                <Icon name="image" size="2xl" />
+              </div>
+              <h3 className="text-lg font-semibold">{t("photoSheetAddFirst")}</h3>
+              <p className="text-sm text-muted max-w-sm mt-2">{t("photoSheetAddHint")}</p>
+              <button className="btn btn-primary mt-5 px-5 py-3" onClick={() => inputRef.current?.click()}>
+                <Icon name="plus" /> {t("addPhotos")}
+              </button>
+              <p className="text-xs text-muted mt-3">{t("dropPhotos")}</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-[300px_minmax(0,1fr)] gap-4 items-start">
+              <section className="space-y-3 min-w-0">
+                <div className="card p-3 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-semibold text-sm">{t("photoSheetSettings")}</h3>
+                    <span className="chip">{images.length} {t("images")}</span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block">
+                      <span className="label block mb-1">{t("paperSize")}</span>
+                      <select className="input" value={settings.paper} onChange={(event) => updatePrefs({ paper: event.target.value as PhotoSheetPrefs["paper"] })}>
+                        {Object.keys(PAPER_MM).map((paperName) => <option key={paperName} value={paperName}>{paperName}</option>)}
+                      </select>
+                    </label>
+                    <div>
+                      <span className="label block mb-1">{t("orientation")}</span>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(["portrait", "landscape"] as const).map((orientation) => (
+                          <button
+                            key={orientation}
+                            type="button"
+                            aria-pressed={settings.orientation === orientation}
+                            onClick={() => updatePrefs({ orientation })}
+                            className={"rounded-lg border py-2 text-xs font-medium transition-snappy " + (settings.orientation === orientation ? "border-[color:var(--brand)] bg-[rgba(156,28,38,.08)] text-[color:var(--brand)]" : "border-[color:var(--line)] hover:bg-[color:var(--canvas)]")}
+                          >
+                            <Icon name={orientation === "portrait" ? "mobile" : "image"} className="mr-1" />
+                            {t(orientation)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="label mb-1.5">{t("chooseLayout")}</div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {PER_PAGE.map((count) => (
+                        <button
+                          key={count}
+                          type="button"
+                          aria-pressed={settings.perPage === count}
+                          onClick={() => { updatePrefs({ perPage: count }); setPageIndex(0); }}
+                          className={"rounded-lg border py-2.5 text-sm font-semibold transition-snappy " + (settings.perPage === count ? "bg-[color:var(--brand)] text-white border-[color:var(--brand)]" : "border-[color:var(--line)] hover:bg-[color:var(--canvas)]")}
+                        >
+                          {count}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="label mb-1.5">{t("photoPlacement")}</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(["fit", "crop"] as const).map((fit) => (
+                        <button
+                          key={fit}
+                          type="button"
+                          aria-pressed={settings.fit === fit}
+                          onClick={() => updatePrefs({ fit })}
+                          className={"rounded-xl border p-2.5 text-left transition-snappy " + (settings.fit === fit ? "border-[color:var(--brand)] bg-[rgba(156,28,38,.06)]" : "border-[color:var(--line)] hover:bg-[color:var(--canvas)]")}
+                        >
+                          <span className="block text-sm font-semibold">{t(fit === "fit" ? "fit" : "fill")}</span>
+                          <span className="block text-[10px] leading-snug text-muted mt-1">{t(fit === "fit" ? "fitDescription" : "cropDescription")}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {settings.advancedMode && (
+                    <div className="border-t pt-3 space-y-3" style={{ borderColor: "var(--line)" }}>
+                      <div className="label">{t("advancedSettings")}</div>
+                      <label className="block text-xs">
+                        <span className="flex items-center justify-between text-muted mb-1">
+                          <span>{t("gapMm")}</span>
+                          <span className="num font-semibold">{gap.toFixed(1)} mm</span>
+                        </span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="12"
+                          step="0.5"
+                          value={gap}
+                          onChange={(event) => updatePrefs({ gap: Number(event.target.value) })}
+                          className="w-full"
+                        />
+                      </label>
+                      <label className="flex items-start gap-2 text-xs">
+                        <input type="checkbox" checked={settings.autoRotate} onChange={(event) => updatePrefs({ autoRotate: event.target.checked })} />
+                        <span>{t("autoRotate")}</span>
+                      </label>
+                    </div>
+                  )}
+                  <label className="flex items-start gap-2 border-t pt-3 text-xs cursor-pointer" style={{ borderColor: "var(--line)" }}>
+                    <input type="checkbox" checked={settings.cutLines} onChange={(event) => updatePrefs({ cutLines: event.target.checked })} />
+                    <span>{t("cutLines")}</span>
+                  </label>
+                </div>
+
+                <div className="card p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-semibold text-sm">{t("photoOrder")}</h3>
+                    <span className="text-xs text-muted num">{images.length}</span>
+                  </div>
+                  <p className="text-[11px] text-muted">{t("reorderHint")}</p>
+                  <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
+                    {images.map((image, index) => (
+                      <div
+                        key={image.id}
+                        data-drop-index={index}
+                        draggable
+                        onDragStart={(event) => {
+                          event.dataTransfer.setData("text/photo-sheet-index", String(index));
+                          event.dataTransfer.effectAllowed = "move";
+                        }}
+                        onDragOver={(event) => event.preventDefault()}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setDragOver(false);
+                          handleDrop(event);
+                        }}
+                        className="relative aspect-square rounded-lg overflow-hidden border group"
+                        style={{ borderColor: "var(--line)", background: "var(--surface)" }}
+                        title={image.name}
+                      >
+                        <img src={image.src} alt={image.name} draggable={false} className="w-full h-full object-contain" />
+                        <span className="absolute left-1 top-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold bg-black/65 text-white">{index + 1}</span>
+                        <button
+                          type="button"
+                          className="absolute right-1 top-1 w-6 h-6 rounded-full bg-white/95 text-slate-700 flex items-center justify-center shadow-sm"
+                          title={t("removePhoto")}
+                          aria-label={t("removePhoto") + " " + image.name}
+                          onClick={() => removeImage(index)}
+                        >
+                          <Icon name="xmark" size="xs" />
+                        </button>
+                        {settings.advancedMode && (
+                          <div className="absolute inset-x-1 bottom-1 flex justify-between gap-1">
+                            <button type="button" className="w-6 h-6 rounded-md bg-white/95 text-slate-700 flex items-center justify-center disabled:opacity-30" aria-label={t("moveUp")} disabled={index === 0} onClick={() => moveImage(index, index - 1)}><Icon name="chevron-left" size="xs" /></button>
+                            <button type="button" className="w-6 h-6 rounded-md bg-white/95 text-slate-700 flex items-center justify-center disabled:opacity-30" aria-label={t("moveDown")} disabled={index === images.length - 1} onClick={() => moveImage(index, index + 1)}><Icon name="chevron-right" size="xs" /></button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </section>
+
+              <section className="card p-3 md:p-4 min-w-0 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="font-semibold text-sm">{t("sheetPreview")}</h3>
+                    <p className="text-xs text-muted mt-0.5">{images.length} {t("images")} · {pageCount} {t("pages")}</p>
+                  </div>
+                  {pageCount > 1 && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button className="btn btn-ghost !p-1.5" aria-label={t("previousPage")} disabled={pageIndex === 0} onClick={() => setPageIndex((index) => Math.max(0, index - 1))}><Icon name="chevron-left" /></button>
+                      <span className="text-xs num whitespace-nowrap">{pageIndex + 1} / {pageCount}</span>
+                      <button className="btn btn-ghost !p-1.5" aria-label={t("nextPage")} disabled={pageIndex >= pageCount - 1} onClick={() => setPageIndex((index) => Math.min(pageCount - 1, index + 1))}><Icon name="chevron-right" /></button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-xl p-3 md:p-4 flex justify-center overflow-auto" style={{ background: "color-mix(in srgb, var(--canvas) 86%, var(--ink))", minHeight: 280 }}>
+                  <div
+                    className="shrink-0 bg-white shadow-lg"
+                    style={{
+                      width: "min(100%, 620px)",
+                      aspectRatio: paperWidth + " / " + paperHeight,
+                      padding: "2.38%",
+                      display: "grid",
+                      gridTemplateColumns: "repeat(" + columns + ", minmax(0, 1fr))",
+                      gridTemplateRows: "repeat(" + rows + ", minmax(0, 1fr))",
+                      columnGap: (gap / paperWidth * 100) + "%",
+                      rowGap: (gap / paperHeight * 100) + "%",
+                      alignContent: "stretch",
+                    }}
+                  >
+                    {Array.from({ length: settings.perPage }, (_, index) => (
+                      <PhotoCell
+                        key={currentImages[index]?.id ?? "empty-" + index}
+                        image={currentImages[index]}
+                        cellWidth={cellWidth}
+                        cellHeight={cellHeight}
+                        fit={settings.fit}
+                        autoRotate={settings.advancedMode && settings.autoRotate}
+                        cutLines={settings.cutLines}
+                        emptyLabel="+"
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {pageNumbers.length > 1 && (
+                  <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                    {pageNumbers.map((number) => (
+                      <button
+                        key={number}
+                        className={"chip shrink-0 " + (pageIndex === number ? "!border-[color:var(--brand)] !text-[color:var(--brand)]" : "")}
+                        aria-pressed={pageIndex === number}
+                        onClick={() => setPageIndex(number)}
+                      >{t("page")} {number + 1}</button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="rounded-lg p-3 text-xs leading-relaxed" style={{ background: "var(--canvas)", color: "var(--muted)" }}>
+                  <Icon name="object-group" className="mr-1" />{t("photoSheetPrintNote")}
+                </div>
+                <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <span className="text-xs text-muted">{t("photoSheetLocalNote")}</span>
+                  <button className="btn btn-primary shrink-0 !py-3" onClick={() => void printSheets()} disabled={!images.length || isPrinting}>
+                    <Icon name="print" /> {isPrinting ? t("loading") : printLabel}
+                  </button>
+                </div>
+              </section>
+            </div>
+          )}
+        </div>
+        <input ref={inputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleInput} />
+      </div>
+    </div>,
+    document.body,
+  );
+}

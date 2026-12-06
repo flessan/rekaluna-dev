@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Icon } from "../lib/icons";
 import { useStorage } from "../lib/storage-hooks";
 import { storage, uid, type ResourceLink } from "../lib/storage";
@@ -16,6 +17,7 @@ chmod +x install-epson-l3210.sh
 
 export default function ResourcesPage() {
   const { data, update } = useStorage();
+  const navigate = useNavigate();
   const toast = useToast();
   const { t } = useI18n();
   const [q, setQ] = useState("");
@@ -36,7 +38,9 @@ export default function ResourcesPage() {
     return data.resources.filter((r) => {
       if (cat !== "All" && r.category !== cat) return false;
       if (!query) return true;
-      return r.name.toLowerCase().includes(query) || r.url.toLowerCase().includes(query);
+      return r.name.toLowerCase().includes(query)
+        || r.url.toLowerCase().includes(query)
+        || (r.note ?? "").toLowerCase().includes(query);
     });
   }, [data.resources, q, cat]);
 
@@ -81,6 +85,20 @@ export default function ResourcesPage() {
           <Icon name="plus" /> {t("addResource")}
         </button>
       </div>
+
+      <section className="card p-4 md:p-5 flex flex-wrap items-center gap-3">
+        <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0" style={{ background: "color-mix(in srgb, var(--brand) 10%, transparent)", color: "var(--brand)" }}>
+          <Icon name="image" size="lg" />
+        </div>
+        <div className="flex-1 min-w-[220px]">
+          <div className="label mb-1">{t("builtInTool")}</div>
+          <h2 className="font-semibold">{t("builtinPhotoSheetTitle")}</h2>
+          <p className="text-sm text-muted mt-0.5">{t("builtinPhotoSheetDescription")}</p>
+        </div>
+        <button className="btn btn-primary" onClick={() => navigate("/print?tool=photo-sheet")}>
+          <Icon name="image" /> {t("openPhotoSheet")}
+        </button>
+      </section>
 
       <LinuxPrintBanner
         onCopy={async (command) => {
@@ -133,41 +151,48 @@ export default function ResourcesPage() {
       ) : (
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
           {filtered.map((r) => (
-            <div key={r.id} className="card interactive-card p-4 flex flex-col gap-2 hover:shadow-soft transition-snappy group" data-scroll-reveal>
-              <div className="flex items-start gap-3">
-                <div
-                  className="w-10 h-10 rounded-lg flex items-center justify-center text-white shrink-0"
-                  style={{ background: "var(--brand)" }}
-                >
-                  <Icon name={iconFor(r.category)} />
+            <article key={r.id} data-scroll-reveal className="card overflow-hidden flex flex-col hover:shadow-soft transition-snappy group">
+              <div className="h-1" style={{ background: "color-mix(in srgb, var(--brand) 30%, var(--line))" }} />
+              <div className="p-4 flex flex-col gap-3 flex-1">
+                <div className="flex items-start gap-3">
+                  <div
+                    className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
+                    style={{ background: "color-mix(in srgb, var(--brand) 10%, transparent)", color: "var(--brand)" }}
+                  >
+                    <Icon name={iconFor(r.category)} size="lg" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <h3 className="font-semibold leading-snug">{r.name}</h3>
+                    <div className="text-[11px] text-muted mt-1 truncate">{resourceDomain(r.url)}</div>
+                  </div>
+                  <button
+                    onClick={() => toggleFav(r)}
+                    className={"w-8 h-8 rounded-lg flex items-center justify-center shrink-0 " + (isFav(r.id) ? "text-[color:var(--brand)]" : "text-muted hover:text-[color:var(--brand)]")}
+                    aria-label={isFav(r.id) ? t("unfavorite") : t("favorite")}
+                    title={isFav(r.id) ? t("unfavorite") : t("favorite")}
+                  >
+                    <Icon name="star" />
+                  </button>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <div className="font-semibold truncate">{r.name}</div>
-                  <div className="text-[11px] text-muted truncate">{r.url}</div>
+                <p className="text-sm text-muted leading-relaxed flex-1">
+                  {r.id === "res-pdfgear-add-pages"
+                    ? t("pdfGearSummary")
+                    : r.id === "res-deshkit-photo-sheet"
+                      ? t("deshKitSummary")
+                      : r.note || t("resourceNoDescription")}
+                </p>
+                <div className="flex items-center gap-2 pt-3 border-t" style={{ borderColor: "var(--line)" }}>
+                  <span className="chip">{r.category === "Driver" ? t("driver") : r.category === "PDF" ? t("pdfCategory") : r.category === "Image" ? t("imageCategory") : r.category === "Utility" ? t("utility") : r.category === "Printing" ? t("printing") : r.category}</span>
+                  <div className="flex-1" />
+                  <button onClick={() => setEditing(r)} className="btn btn-ghost !py-1.5 !px-2 text-xs text-muted">
+                    <Icon name="edit" /> {t("edit")}
+                  </button>
+                  <button onClick={() => openResource(r)} className="btn btn-secondary !py-1.5 text-xs">
+                    <Icon name="up-right-from-square" /> {t("open")}
+                  </button>
                 </div>
-                <button
-                  onClick={() => toggleFav(r)}
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                    isFav(r.id) ? "text-[color:var(--brand)]" : "text-muted hover:text-[color:var(--brand)]"
-                  }`}
-                  aria-label={isFav(r.id) ? t("unfavorite") : t("favorite")}
-                  title={isFav(r.id) ? t("favorite") : t("addResource")}
-                >
-                  <Icon name="star" {...(isFav(r.id) ? { className: "" } : {})} />
-                </button>
               </div>
-              {r.note && <div className="text-xs text-muted">{r.note}</div>}
-              <div className="flex items-center gap-2 pt-1">
-                <span className="chip">{r.category === "Driver" ? t("driver") : r.category === "PDF" ? t("pdfCategory") : r.category === "Image" ? t("imageCategory") : r.category === "Utility" ? t("utility") : r.category === "Printing" ? t("printing") : r.category}</span>
-                <div className="flex-1" />
-                <button onClick={() => setEditing(r)} className="btn btn-ghost !py-1.5 !px-2 text-xs text-muted">
-                  <Icon name="edit" /> {t("edit")}
-                </button>
-                <button onClick={() => openResource(r)} className="btn btn-secondary !py-1.5 text-xs">
-                  <Icon name="up-right-from-square" /> {t("open")}
-                </button>
-              </div>
-            </div>
+            </article>
           ))}
         </div>
       )}
@@ -208,7 +233,7 @@ function LinuxPrintBanner({ onCopy }: { onCopy: (command: string) => void }) {
   const { t } = useI18n();
 
   return (
-    <section className="card p-4 md:p-5 space-y-4" aria-labelledby="linux-printing-title" data-scroll-reveal>
+    <section className="card p-4 md:p-5 space-y-4" aria-labelledby="linux-printing-title">
       <div className="flex flex-wrap items-start gap-3">
         <div
           className="w-11 h-11 rounded-xl flex items-center justify-center text-white shrink-0"
@@ -263,6 +288,14 @@ function LinuxPrintBanner({ onCopy }: { onCopy: (command: string) => void }) {
       </p>
     </section>
   );
+}
+
+function resourceDomain(url: string) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
 }
 
 function iconFor(cat: string) {

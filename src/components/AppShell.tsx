@@ -27,6 +27,16 @@ export function AppShell({
   const { t } = useI18n();
   const currentTitle =
     t(NAV.find((n) => n.to === loc.pathname)?.label ?? "workspace");
+  const onQuickPrintPage = loc.pathname === "/print";
+  const runPrimaryAction = () => {
+    if (onQuickPrintPage) {
+      window.dispatchEvent(new CustomEvent("rekaluna:print-sheet"));
+      return;
+    }
+    nav("/print");
+  };
+  const primaryActionLabel = onQuickPrintPage ? t("printSheet") : t("quickPrint");
+
   return (
     <div className="min-h-full flex flex-col">
       {/* Desktop layout */}
@@ -109,11 +119,11 @@ export function AppShell({
               <span className="kbd">Ctrl K</span>
             </button>
             <button
-              onClick={() => nav("/print")}
+              onClick={runPrimaryAction}
               className="btn btn-primary"
-              title={t("quickPrint")}
+              title={primaryActionLabel}
             >
-              <Icon name="print" /> {t("quickPrint")}
+              <Icon name="print" /> {primaryActionLabel}
             </button>
             <button
               onClick={() => onOpenModal("settings")}
@@ -137,6 +147,16 @@ export function AppShell({
           </div>
           <div className="font-semibold tracking-tight">{currentTitle}</div>
           <div className="flex-1" />
+          {onQuickPrintPage && (
+            <button
+              onClick={runPrimaryAction}
+              className="btn btn-primary !p-2"
+              aria-label={t("printSheet")}
+              title={t("printSheet")}
+            >
+              <Icon name="print" />
+            </button>
+          )}
           <button
             onClick={() => palette.open()}
             className="w-9 h-9 rounded-lg flex items-center justify-center border"

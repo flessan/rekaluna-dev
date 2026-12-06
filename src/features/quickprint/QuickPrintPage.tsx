@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../lib/icons";
 import { useStorage } from "../../lib/storage-hooks";
 import { storage, uid } from "../../lib/storage";
 import { useI18n } from "../../lib/i18n";
+import PhotoSheetBuilder from "./PhotoSheetBuilder";
 import { usePageMotion, usePanelMotion } from "../../lib/motion";
 
 type PaperSize = "A4" | "F4" | "Letter" | "Legal";
 type Orientation = "portrait" | "landscape";
 type Margin = "none" | "small" | "normal" | "large";
-type FrameShape = "square" | "rounded" | "circle" | "oval";
+type FrameShape = "square" | "rounded" | "circle";
 type ImageFit = "cover" | "contain";
 
 interface CanvasObject {
@@ -25,6 +26,7 @@ interface CanvasObject {
   height: number;
   rotation: number;
   shape: FrameShape;
+  lockAspect: boolean;
   fit: ImageFit;
   cropScale: number;
   cropX: number;
@@ -58,7 +60,6 @@ interface MarqueeState {
   additive: boolean;
 }
 
-type ToolPanelTab = "media" | "layouts" | "frames";
 type InspectorTab = "page" | "position" | "layers";
 
 const PAPER_DIMS: Record<PaperSize, { w: number; h: number }> = {
@@ -85,7 +86,6 @@ const SHAPE_STYLE: Record<FrameShape, { borderRadius: string; clipPath: string }
   square: { borderRadius: "0", clipPath: "none" },
   rounded: { borderRadius: "14%", clipPath: "inset(0 round 14%)" },
   circle: { borderRadius: "50%", clipPath: "circle(50% at 50% 50%)" },
-  oval: { borderRadius: "50%", clipPath: "ellipse(50% 50% at 50% 50%)" },
 };
 
 function clamp(value: number, min: number, max: number) {
@@ -100,15 +100,20 @@ export default function QuickPrintPage() {
     update((d) => ({ ...d, settings: { ...d.settings, print: { ...d.settings.print, ...patch } } }));
 
   const [objects, setObjects] = useState<CanvasObject[]>([]);
+  const [photoSheetOpen, setPhotoSheetOpen] = useState(false);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tool") === "photo-sheet") {
+      setPhotoSheetOpen(true);
+    }
+  }, []);
   const objectsRef = useRef<CanvasObject[]>([]);
   const undoStack = useRef<CanvasObject[][]>([]);
   const redoStack = useRef<CanvasObject[][]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [toolPanelTab, setToolPanelTab] = useState<ToolPanelTab>("media");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("page");
   const [selectionRect, setSelectionRect] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
-  const [layoutShape, setLayoutShape] = useState<FrameShape>("square");
   const [cropMode, setCropMode] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; objectId: string | null } | null>(null);
   const [contextMenuPosition, setContextMenuPosition] = useState<{ left: number; top: number } | null>(null);
@@ -125,12 +130,10 @@ export default function QuickPrintPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   usePageMotion(pageRef, "quick-print", false);
+  const inspectorRef = useRef<HTMLElement>(null);
+  usePanelMotion(inspectorRef, inspectorTab, ".motion-tab-panel");
   const previewRef = useRef<HTMLDivElement>(null);
   const artboardRef = useRef<HTMLDivElement>(null);
-  const toolPanelRef = useRef<HTMLDivElement>(null);
-  const inspectorRef = useRef<HTMLElement>(null);
-  usePanelMotion(toolPanelRef, toolPanelTab);
-  usePanelMotion(inspectorRef, inspectorTab, ".motion-tab-panel");
   const dragRef = useRef<DragState | null>(null);
   const marqueeRef = useRef<MarqueeState | null>(null);
 
@@ -200,48 +203,21 @@ export default function QuickPrintPage() {
     };
   }, [paperWidth, zoom]);
 
-  const addFrame = (shape: FrameShape = layoutShape) => {
-    const width = shape === "oval" ? 70 : 62;
-    const height = shape === "oval" ? 44 : width;
+  const addFrame = (shape: FrameShape = "square") => {
+    const width = 62;
+    const height = 62;
     const item: CanvasObject = {
       id: uid(), kind: "frame", src: null, name: t("frame"),
       naturalWidth: 0, naturalHeight: 0,
       x: clamp((paperWidth - width) / 2, margin, paperWidth - margin - width),
       y: clamp((paperHeight - height) / 2, margin, paperHeight - margin - height),
       width, height,
-      rotation: 0, shape, fit: "cover", cropScale: 1, cropX: 50, cropY: 50,
+      rotation: 0, shape, lockAspect: false, fit: "cover", cropScale: 1, cropX: 50, cropY: 50,
       zIndex: objectsRef.current.length + 1,
     };
     commit([...objectsRef.current, item]);
     setSelectedId(item.id);
     setSelectedIds([item.id]);
-    setInspectorTab("position");
-  };
-
-  const addLayout = (count: number) => {
-    const columns = prefs.orientation === "landscape" ? Math.min(count, 3) : Math.min(count, 2);
-    const rows = Math.ceil(count / columns), gap = 5;
-    const cellWidth = (innerWidth - gap * (columns - 1)) / columns;
-    const cellHeight = (innerHeight - gap * (rows - 1)) / rows;
-    const next = Array.from({ length: count }, (_, index) => {
-      const column = index % columns, row = Math.floor(index / columns);
-      let slotX = margin + column * (cellWidth + gap);
-      const slotY = margin + row * (cellHeight + gap);
-      if (count === 3 && index === 2 && columns === 2) slotX = margin + (innerWidth - cellWidth) / 2;
-      const keepsSquareRatio = layoutShape === "square" || layoutShape === "circle";
-      const width = keepsSquareRatio ? Math.min(cellWidth, cellHeight) : cellWidth;
-      const height = keepsSquareRatio ? width : cellHeight;
-      return {
-        id: uid(), kind: "frame" as const, src: null, name: t("frame") + " " + (index + 1),
-        naturalWidth: 0, naturalHeight: 0,
-        x: slotX + (cellWidth - width) / 2, y: slotY + (cellHeight - height) / 2,
-        width, height, rotation: 0, shape: layoutShape, fit: "cover" as ImageFit,
-        cropScale: 1, cropX: 50, cropY: 50, zIndex: objectsRef.current.length + index + 1,
-      };
-    });
-    commit([...objectsRef.current, ...next]);
-    setSelectedId(next[0]?.id ?? null);
-    setSelectedIds(next.map((item) => item.id));
     setInspectorTab("position");
   };
 
@@ -262,7 +238,7 @@ export default function QuickPrintPage() {
 
           if (frameTarget) {
             const filled = current.map((item) => item.id === frameTarget.id
-              ? { ...item, src, name: file.name || t("image"), naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight, fit: "cover" as ImageFit, cropScale: 1, cropX: 50, cropY: 50 }
+              ? { ...item, src, name: file.name || t("image"), naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight, lockAspect: true, fit: "cover" as ImageFit, cropScale: 1, cropX: 50, cropY: 50 }
               : item);
             commit(filled);
             setSelectedId(frameTarget.id);
@@ -283,7 +259,7 @@ export default function QuickPrintPage() {
               naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight,
               x: clamp(pointX + index * 3, 0, paperWidth - width),
               y: clamp(pointY + index * 3, 0, paperHeight - height),
-              width, height, rotation: 0, shape: "square",
+              width, height, rotation: 0, shape: "square", lockAspect: true,
               fit: "contain", cropScale: 1, cropX: 50, cropY: 50, zIndex: current.length + 1,
             };
             commit([...objectsRef.current, item]);
@@ -437,6 +413,33 @@ export default function QuickPrintPage() {
       if (handle.includes("n")) {
         y = clamp(drag.y + dy, 0, drag.y + drag.height - 8);
         height = drag.height - (y - drag.y);
+      }
+      if (item.lockAspect) {
+        const aspect = drag.width / drag.height;
+        const widthChange = Math.abs(width - drag.width) / drag.width;
+        const heightChange = Math.abs(height - drag.height) / drag.height;
+        const useWidth = handle === "e" || handle === "w"
+          ? true
+          : handle === "n" || handle === "s"
+            ? false
+            : widthChange >= heightChange;
+        if (useWidth) height = width / aspect;
+        else width = height * aspect;
+        x = handle.includes("w")
+          ? drag.x + drag.width - width
+          : handle.includes("e")
+            ? drag.x
+            : drag.x + (drag.width - width) / 2;
+        y = handle.includes("n")
+          ? drag.y + drag.height - height
+          : handle.includes("s")
+            ? drag.y
+            : drag.y + (drag.height - height) / 2;
+        const fitScale = Math.min(1, paperWidth / width, paperHeight / height);
+        width = Math.max(8, width * fitScale);
+        height = Math.max(8, height * fitScale);
+        x = clamp(x, 0, paperWidth - width);
+        y = clamp(y, 0, paperHeight - height);
       }
       replaceWithoutHistory(current.map((object) => object.id === drag.id ? { ...object, x, y, width, height } : object));
       setGuides({ x: null, y: null }); return;
@@ -932,27 +935,12 @@ export default function QuickPrintPage() {
     setSelectedId(null); setSelectedIds([]); setCropMode(false); setDropTargetId(null);
   };
 
-  const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    const tabs = Array.from(event.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
-    if (!tabs.length) return;
-    const index = tabs.indexOf(event.currentTarget);
-    let next = index;
-    if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % tabs.length;
-    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (index - 1 + tabs.length) % tabs.length;
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = tabs.length - 1;
-    else return;
-    event.preventDefault();
-    tabs[next]?.focus();
-    tabs[next]?.click();
-  };
-
   const objectCount = objects.length;
   const sortedObjects = useMemo(() => [...objects].sort((a, b) => b.zIndex - a.zIndex), [objects]);
 
   return (
     <div ref={pageRef} className="max-w-[1500px] mx-auto">
-      <div className="flex flex-wrap items-end justify-between gap-3 mb-5 motion-enter">
+      <div className="flex flex-wrap items-end justify-between gap-3 mb-5">
         <div>
           <h1 className="text-2xl md:text-3xl font-bold tracking-tight">{t("qpTitle")}</h1>
           <p className="text-sm text-muted mt-1">{t("qpSubtitle")} <span className="kbd ml-1">Ctrl V</span></p>
@@ -965,104 +953,20 @@ export default function QuickPrintPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[190px_minmax(0,1fr)] xl:grid-cols-[220px_minmax(0,1fr)_320px] gap-4 items-start">
-        <aside className="card p-3 space-y-3 no-print motion-enter">
-          <div className="grid grid-cols-3 xl:grid-cols-1 gap-1" role="tablist" aria-label={t("toolbox")}>
-            {([
-              { id: "media", label: t("addImages"), icon: "image" },
-              { id: "layouts", label: t("quickLayouts"), icon: "object-group" },
-              { id: "frames", label: t("frame"), icon: "frame" },
-            ] as const).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={toolPanelTab === tab.id}
-                tabIndex={toolPanelTab === tab.id ? 0 : -1}
-                onKeyDown={handleTabKeyDown}
-                onClick={() => setToolPanelTab(tab.id)}
-                className={"flex xl:w-full flex-col xl:flex-row items-center justify-center xl:justify-start gap-1.5 xl:gap-2 rounded-lg px-2 py-2.5 text-[11px] xl:text-xs font-medium transition-snappy " + (toolPanelTab === tab.id ? "bg-[rgba(156,28,38,.09)] text-[color:var(--brand)]" : "text-muted hover:bg-[color:var(--canvas)]")}
-              >
-                <Icon name={tab.icon} />
-                <span>{tab.label}</span>
-              </button>
-            ))}
-          </div>
-
-          <div ref={toolPanelRef} className="border-t pt-3 space-y-3" style={{ borderColor: "var(--line)" }}>
-            {toolPanelTab === "media" && (
-              <div className="space-y-3">
-                <div>
-                  <div className="font-semibold text-sm">{t("addImages")}</div>
-                  <p className="text-xs text-muted mt-1">{t("emptyHint")}</p>
-                </div>
-                <button className="btn btn-primary w-full" onClick={() => { setFileTargetId(undefined); fileInputRef.current?.click(); }}>
-                  <Icon name="plus" /> {t("addImages")}
-                </button>
-                <div className="rounded-lg p-3 text-xs text-muted leading-relaxed" style={{ background: "var(--canvas)" }}>
-                  <div className="font-semibold text-[color:var(--ink)] mb-1">{t("keyboardFirst")}</div>
-                  <span className="kbd">Ctrl V</span> {t("pasteIntoPrint")}
-                </div>
-                {selected?.kind === "frame" && !selected.src && (
-                  <button className="btn btn-secondary w-full" onClick={() => { setFileTargetId(selected.id); fileInputRef.current?.click(); }}>
-                    <Icon name="image" /> {t("dropToFill")}
-                  </button>
-                )}
-              </div>
-            )}
-
-            {toolPanelTab === "layouts" && (
-              <div className="space-y-3">
-                <div>
-                  <div className="font-semibold text-sm">{t("quickLayouts")}</div>
-                  <p className="text-xs text-muted mt-1">{t("addLayout")}</p>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {[2, 3, 4, 6].map((count) => (
-                    <button key={count} className="btn btn-secondary !py-3 flex-col" onClick={() => addLayout(count)}>
-                      <span className="text-base font-semibold num">{count}</span>
-                      <span className="text-[10px]">{t(count === 2 ? "twoUp" : count === 3 ? "threeUp" : count === 4 ? "fourUp" : "sixUp")}</span>
-                    </button>
-                  ))}
-                </div>
-                <p className="text-[11px] text-muted">{t("layoutShape")}: {t(layoutShape)}</p>
-              </div>
-            )}
-
-            {toolPanelTab === "frames" && (
-              <div className="space-y-3">
-                <div>
-                  <div className="font-semibold text-sm">{t("frame")}</div>
-                  <p className="text-xs text-muted mt-1">{t("frameHint")}</p>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {(["square", "rounded", "circle", "oval"] as FrameShape[]).map((shape) => (
-                    <button
-                      key={shape}
-                      type="button"
-                      aria-pressed={layoutShape === shape}
-                      onClick={() => setLayoutShape(shape)}
-                      className={"rounded-lg border px-2 py-3 flex flex-col items-center justify-center gap-2 text-xs transition-snappy " + (layoutShape === shape ? "border-[color:var(--brand)] bg-[rgba(156,28,38,.08)] text-[color:var(--brand)]" : "border-[color:var(--line)] hover:bg-[color:var(--canvas)]")}
-                    >
-                      <span className={"border-2 border-current inline-block " + (shape === "oval" ? "w-8 h-5 rounded-full" : shape === "circle" ? "w-6 h-6 rounded-full" : shape === "rounded" ? "w-6 h-6 rounded-lg" : "w-6 h-6")} />
-                      <span>{t(shape)}</span>
-                    </button>
-                  ))}
-                </div>
-                <button className="btn btn-primary w-full" onClick={() => addFrame()}>
-                  <Icon name="plus" /> {t("addFrame")}
-                </button>
-              </div>
-            )}
-          </div>
-
-          <label className="flex items-center gap-2 border-t pt-3 text-xs text-muted cursor-pointer" style={{ borderColor: "var(--line)" }}>
-            <input type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.target.checked)} />
-            <span>{t("snapping")}</span>
-          </label>
-        </aside>
-
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-4 items-start">
         <section className="card p-3 md:p-4 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 mb-3 no-print">
+            <button className="btn btn-primary" onClick={() => { setFileTargetId(undefined); fileInputRef.current?.click(); }}>
+              <Icon name="plus" /> {t("addImages")}
+            </button>
+            <button className="btn btn-secondary" onClick={() => addFrame()}>
+              <Icon name="frame" /> {t("addFrame")}
+            </button>
+            <button className="btn btn-secondary" onClick={() => setPhotoSheetOpen(true)}>
+              <Icon name="image" /> {t("photoSheet")}
+            </button>
+            <span className="text-xs text-muted ml-auto">{t("canvasDropHint")}</span>
+          </div>
           <div className="rounded-xl border p-2 mb-3 no-print space-y-2" style={{ borderColor: "var(--line)", background: "var(--surface)" }}>
             <div className="flex items-center justify-between gap-2 min-w-0">
               <div className="min-w-0">
@@ -1298,7 +1202,7 @@ export default function QuickPrintPage() {
               data-context-menu
               role="menu"
               aria-label={contextObject ? contextObject.name : t("quickActions")}
-              className="fixed z-[10000] w-[224px] max-w-[calc(100vw-20px)] max-h-[calc(100dvh-20px)] overflow-y-auto overscroll-contain rounded-xl border p-1.5 shadow-xl no-print menu-enter"
+              className="fixed z-[10000] w-[224px] max-w-[calc(100vw-20px)] max-h-[calc(100dvh-20px)] overflow-y-auto overscroll-contain rounded-xl border p-1.5 shadow-xl no-print"
               style={{
                 left: contextMenuPosition?.left ?? clamp(contextMenu.x + 8, 10, window.innerWidth - 234),
                 top: contextMenuPosition?.top ?? clamp(contextMenu.y + 8, 10, window.innerHeight - 260),
@@ -1395,7 +1299,7 @@ export default function QuickPrintPage() {
           </div>
         </section>
 
-        <aside ref={inspectorRef} className="space-y-4 no-print lg:col-span-2 xl:col-span-1 motion-enter">
+        <aside ref={inspectorRef} className="space-y-4 no-print">
           <div className="card p-1.5 grid grid-cols-3 gap-1" role="tablist" aria-label={t("inspector")}>
             {([
               { id: "page", label: t("paper"), icon: "file-pdf" },
@@ -1407,8 +1311,6 @@ export default function QuickPrintPage() {
                 type="button"
                 role="tab"
                 aria-selected={inspectorTab === tab.id}
-                tabIndex={inspectorTab === tab.id ? 0 : -1}
-                onKeyDown={handleTabKeyDown}
                 onClick={() => setInspectorTab(tab.id)}
                 className={"rounded-lg px-2 py-2 flex items-center justify-center gap-1.5 text-xs font-medium transition-snappy " + (inspectorTab === tab.id ? "bg-[rgba(156,28,38,.09)] text-[color:var(--brand)]" : "text-muted hover:bg-[color:var(--canvas)]")}
               >
@@ -1495,21 +1397,48 @@ export default function QuickPrintPage() {
                 <div className="grid grid-cols-2 gap-2">
                   <NumberField label={t("xPosition")} value={selected.x} step={precise ? 0.1 : 1} onChange={(value) => updateSelected({ x: clamp(value, 0, paperWidth - selected.width) })} />
                   <NumberField label={t("yPosition")} value={selected.y} step={precise ? 0.1 : 1} onChange={(value) => updateSelected({ y: clamp(value, 0, paperHeight - selected.height) })} />
-                  <NumberField label={t("width")} value={selected.width} step={precise ? 0.1 : 1} onChange={(value) => updateSelected({ width: clamp(value, 8, paperWidth - selected.x) })} />
-                  <NumberField label={t("height")} value={selected.height} step={precise ? 0.1 : 1} onChange={(value) => updateSelected({ height: clamp(value, 8, paperHeight - selected.y) })} />
+                  <NumberField label={t("width")} value={selected.width} step={precise ? 0.1 : 1} onChange={(value) => {
+                    if (!selected.lockAspect) {
+                      updateSelected({ width: clamp(value, 8, paperWidth - selected.x) });
+                      return;
+                    }
+                    const ratio = selected.width / selected.height;
+                    const width = clamp(value, 8, Math.min(paperWidth - selected.x, (paperHeight - selected.y) * ratio));
+                    updateSelected({ width, height: width / ratio });
+                  }} />
+                  <NumberField label={t("height")} value={selected.height} step={precise ? 0.1 : 1} onChange={(value) => {
+                    if (!selected.lockAspect) {
+                      updateSelected({ height: clamp(value, 8, paperHeight - selected.y) });
+                      return;
+                    }
+                    const ratio = selected.width / selected.height;
+                    const height = clamp(value, 8, Math.min(paperHeight - selected.y, (paperWidth - selected.x) / ratio));
+                    updateSelected({ width: height * ratio, height });
+                  }} />
                   <NumberField label={t("rotation")} value={selected.rotation} step={1} suffix="°" onChange={(value) => updateSelected({ rotation: ((value % 360) + 360) % 360 })} />
                 </div>
+                {selected.src && (
+                  <label className="flex items-center gap-2 text-xs text-muted">
+                    <input
+                      type="checkbox"
+                      checked={selected.lockAspect}
+                      onChange={(event) => updateSelected({ lockAspect: event.target.checked })}
+                    />
+                    <span>{t("keepProportions")}</span>
+                  </label>
+                )}
                 <div>
                   <div className="label mb-1.5">{t("shape")}</div>
-                  <div className="grid grid-cols-4 gap-1">
-                    {(["square", "rounded", "circle", "oval"] as FrameShape[]).map((shape) => (
+                  <div className="grid grid-cols-3 gap-1">
+                    {(["square", "rounded", "circle"] as FrameShape[]).map((shape) => (
                       <button key={shape} aria-pressed={selected.shape === shape} onClick={() => updateSelectedShape(shape)} className={"border rounded-lg py-2 text-[10px] capitalize " + (selected.shape === shape ? "border-[color:var(--brand)] text-[color:var(--brand)] bg-[rgba(156,28,38,.06)]" : "border-[color:var(--line)]")}>{t(shape)}</button>
                     ))}
                   </div>
                 </div>
                 {selected.src && (
                   <div>
-                    <div className="label mb-1.5">{t("imageFit")}</div>
+                    <div className="label mb-1.5">{t("imageAdjustment")}</div>
+                    <p className="text-[11px] text-muted leading-relaxed mb-2">{t("imageAdjustmentHint")}</p>
                     <div className="grid grid-cols-2 gap-1.5">
                       {(["contain", "cover"] as ImageFit[]).map((fit) => (
                         <button key={fit} onClick={() => updateSelected({ fit })} className={"btn btn-secondary " + (selected.fit === fit ? "!border-[color:var(--brand)] !text-[color:var(--brand)]" : "")}>{t(fit)}</button>
@@ -1526,7 +1455,7 @@ export default function QuickPrintPage() {
                     </div>
                     <label className="block mt-2 text-xs text-muted">
                       <span className="flex justify-between mb-1"><span>{t("cropZoom")}</span><span className="num">{(selected.cropScale || 1).toFixed(2)}×</span></span>
-                      <input type="range" min="1" max="3" step="0.05" value={selected.cropScale || 1} onChange={(event) => updateSelected({ cropScale: Number(event.target.value), fit: "cover" })} className="w-full" />
+                      <input type="range" min="1" max="4" step="0.05" value={selected.cropScale || 1} onChange={(event) => updateSelected({ cropScale: Number(event.target.value), fit: "cover" })} className="w-full" />
                     </label>
                     <label className="block mt-2 text-xs text-muted">
                       <span className="flex justify-between mb-1"><span>{t("cropHorizontal")}</span><span className="num">{Math.round(selected.cropX)}%</span></span>
@@ -1550,13 +1479,17 @@ export default function QuickPrintPage() {
 
           {inspectorTab === "layers" && (
           <section className="card p-4 space-y-2 motion-tab-panel">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="label">{t("layers")} · {objectCount}</div>
               <label className="inline-flex gap-1.5 items-center text-[11px] text-muted">
                 <input type="checkbox" checked={precise} onChange={(event) => setPrecise(event.target.checked)} />
                 {t("precise")}
               </label>
             </div>
+            <label className="flex items-center gap-2 text-xs text-muted cursor-pointer">
+              <input type="checkbox" checked={snapEnabled} onChange={(event) => setSnapEnabled(event.target.checked)} />
+              <span>{t("snapping")}</span>
+            </label>
             <p className="text-[11px] text-muted">{t("moveHint")}</p>
             {sortedObjects.length === 0 ? <p className="text-sm text-muted py-2">{t("noObjects")}</p> : (
               <div className="space-y-1 max-h-56 overflow-auto">
@@ -1607,6 +1540,8 @@ export default function QuickPrintPage() {
           event.target.value = "";
         }}
       />
+
+      <PhotoSheetBuilder open={photoSheetOpen} onClose={() => setPhotoSheetOpen(false)} />
 
       
     </div>
