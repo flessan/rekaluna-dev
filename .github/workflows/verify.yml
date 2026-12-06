@@ -26,5 +26,7 @@ jobs:
         run: npm ci
       - name: Build
         run: npm run build
+      - name: Regression tests
+        run: npm run test:orientation
       - name: Lint
         run: npm run lint
