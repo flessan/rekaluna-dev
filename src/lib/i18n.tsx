@@ -67,6 +67,8 @@ const messages = {
     linuxModelFallback: "If L3210 is not listed in the CUPS driver picker, try the Epson L3250 Series profile. This is a practical fallback, not a guarantee for every driver build.",
     linuxCommandCopied: "Installer command copied.", linuxCopyFailed: "Could not copy. Select and copy the command manually.",
     addResource: "Add resource", searchResources: "Search resources…", noResources: "No resources match. Try another search or add your own.",
+    builtInTool: "BUILT-IN TOOL", builtinPhotoSheetTitle: "Photo Sheet is already included in Rekaluna", builtinPhotoSheetDescription: "Arrange multiple photos on A4, A3, A5, Letter, Legal, or photo paper sizes. Everything stays on this device.", openPhotoSheet: "Open Photo Sheet",
+    resourceNoDescription: "A useful reference for everyday print-shop workflows.", pdfGearSummary: "Insert PDF pages, images, or blank pages, then rearrange the sequence in your browser.", deshKitSummary: "Arrange 2, 4, 6, 9, or 16 photos per page across A4 and other print sizes, then print or save as PDF.",
     edit: "Edit", open: "Open", editResource: "Edit resource", save: "Save", addedFavorite: "Added to favorites",
     removedFavorite: "Removed from favorites", resourceUpdated: "Resource updated", resourceAdded: "Resource added",
     resourceDeleted: "Resource deleted", close: "Close", serviceName: "Service name", note: "Note",
@@ -98,9 +100,17 @@ const messages = {
     license: "License", licenseBody: "Rekaluna is released under the MIT License. You can use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the software, provided the original copyright notice is included.", supportIntro: "Rekaluna is free, open-source, and built for people who need a simple tool for everyday printing work. If Rekaluna helps your workflow, you can optionally donate through the QRIS code below.",
     supportNoObligation: "There is absolutely no obligation. Using Rekaluna is already meaningful support.", thankYou: "Thank you.", copySuffix: "copy", openIssuePrompt: "Open an issue or pull request on", copyDonation: "Copy donation link", openDonation: "Open donation page",
     donationCopied: "Donation link copied", contributionLine: "Rekaluna does not collect data, show ads, or require accounts. Every contribution - code, feedback, translations, or a kind word - helps the project.",
+    canvasDropHint: "Drop photos onto the paper, or choose files.",
+    imageAdjustment: "Image adjustment", imageAdjustmentHint: "Choose how the photo fills its shape, then fine-tune the crop. Keep proportions on to resize without distortion.", keepProportions: "Keep proportions",
     layoutShape: "Layout shape", selectedCount: "objects selected", cropMode: "Adjust crop", finishCrop: "Finish crop", resetCrop: "Reset crop", cropZoom: "Crop zoom", cropHorizontal: "Horizontal position", cropVertical: "Vertical position", cropDragHint: "Drag the image inside its frame to reposition the crop.",
     bringToFront: "Bring to front", sendToBack: "Send to back", selectAll: "Select all", paste: "Paste", cut: "Cut", addSquareFrame: "Add square frame", addCircleFrame: "Add circle frame", addRoundedFrame: "Add rounded frame",
-
+    photoSheet: "Photo sheet", photoSheetHint: "Turn a folder of photos into ready-to-print pages.", photoSheetSettings: "Quick setup", photoOrder: "Photo order", images: "photos", pages: "pages", photoSheetAddFirst: "Start by adding your photos", photoSheetAddHint: "Select multiple images at once. Rekaluna arranges them automatically.", chooseLayout: "Photos on each page", paperAndDirection: "Paper and direction", photoPlacement: "Photo edges", fitDescription: "Keep the whole photo visible", cropDescription: "Fill each space, trim the edges", photoSheetPrint: "Print {pages} pages", photoSheetReady: "Ready to print", photoSheetEmptyHint: "Your pages will appear here as soon as you add photos.", reorderHint: "Drag photos to change their order.", advancedMode: "Advanced photo layout", advancedModeHint: "Show precise spacing and automatic photo rotation in Photo Sheet.", advancedSettings: "Advanced layout",
+    itemsPerPage: "Photos per page", gapMm: "Gap (mm)", fitMode: "Image placement", sheetFit: "Fit (show full photo)", sheetCrop: "Crop to fill",
+    cutLines: "Thin cutting borders", autoRotate: "Auto-rotate each photo", moveUp: "Move up", moveDown: "Move down", removePhoto: "Remove photo",
+    addPhotos: "Add photos", dropPhotos: "Drop photos here or browse files.", photoSheetEmpty: "Add photos to preview the print pages.",
+    photoSheetLocalNote: "Image files only for now. Photos stay in this tab and are not uploaded or added to app backups. Your layout preferences are saved on this device.",
+    previousPage: "Previous page", nextPage: "Next page", photoSheetPrintNote: "For precise printing, choose Actual size / 100% and disable printer scaling. To export, choose Save as PDF in the print destination.",
+  
   },
   id: {
     workspace: "Ruang kerja", quickPrint: "Cetak cepat", priceDesk: "Daftar harga",
@@ -166,6 +176,8 @@ const messages = {
     linuxModelFallback: "Jika L3210 tidak tersedia di daftar driver CUPS, coba profil Epson L3250 Series. Ini opsi alternatif yang pernah berhasil, tetapi bukan jaminan untuk setiap versi driver.",
     linuxCommandCopied: "Perintah installer disalin.", linuxCopyFailed: "Tidak dapat menyalin. Pilih dan salin perintah secara manual.",
     addResource: "Tambah sumber daya", searchResources: "Cari sumber daya…", noResources: "Sumber daya tidak ditemukan. Coba pencarian lain atau tambahkan sendiri.",
+    builtInTool: "ALAT BAWAAN", builtinPhotoSheetTitle: "Lembar Foto sudah tersedia di Rekaluna", builtinPhotoSheetDescription: "Susun beberapa foto pada ukuran A4, A3, A5, Letter, Legal, atau kertas foto. Semua proses tetap di perangkat ini.", openPhotoSheet: "Buka Lembar Foto",
+    resourceNoDescription: "Referensi yang berguna untuk pekerjaan percetakan sehari-hari.", pdfGearSummary: "Tambahkan halaman PDF, gambar, atau halaman kosong, lalu susun ulang urutannya melalui browser.", deshKitSummary: "Susun 2, 4, 6, 9, atau 16 foto per halaman pada A4 dan ukuran cetak lain, lalu cetak atau simpan sebagai PDF.",
     edit: "Edit", open: "Buka", editResource: "Edit sumber daya", save: "Simpan", addedFavorite: "Ditambahkan ke favorit",
     removedFavorite: "Dihapus dari favorit", resourceUpdated: "Sumber daya diperbarui", resourceAdded: "Sumber daya ditambahkan",
     resourceDeleted: "Sumber daya dihapus", close: "Tutup", serviceName: "Nama layanan", note: "Catatan",
@@ -197,9 +209,17 @@ const messages = {
     license: "Lisensi", licenseBody: "Rekaluna dirilis dengan Lisensi MIT. Kamu dapat menggunakan, menyalin, mengubah, menggabungkan, menerbitkan, mendistribusikan, mensublisensikan, atau menjual salinan perangkat lunak dengan tetap menyertakan pemberitahuan hak cipta asli.", supportIntro: "Rekaluna gratis, bersumber terbuka, dan dibuat untuk siapa pun yang membutuhkan alat sederhana untuk pekerjaan cetak sehari-hari. Jika Rekaluna membantu pekerjaanmu, kamu boleh berdonasi melalui kode QRIS di bawah.",
     supportNoObligation: "Tidak ada kewajiban sama sekali. Menggunakan Rekaluna saja sudah menjadi bentuk dukungan yang berarti.", thankYou: "Terima kasih.", copySuffix: "salinan", openIssuePrompt: "Buat issue atau pull request di", copyDonation: "Salin tautan donasi", openDonation: "Buka halaman donasi",
     donationCopied: "Tautan donasi disalin", contributionLine: "Rekaluna tidak mengumpulkan data, menampilkan iklan, atau mewajibkan akun. Setiap kontribusi - kode, masukan, terjemahan, atau dukungan - membantu proyek ini.",
+    canvasDropHint: "Letakkan foto di atas kertas atau pilih berkas.",
+    imageAdjustment: "Penyesuaian gambar", imageAdjustmentHint: "Atur cara foto mengisi bentuk, lalu sesuaikan potongannya. Pertahankan proporsi agar ukuran tidak terdistorsi.", keepProportions: "Pertahankan proporsi",
     layoutShape: "Bentuk tata letak", selectedCount: "objek dipilih", cropMode: "Atur potongan", finishCrop: "Selesai memotong", resetCrop: "Reset potongan", cropZoom: "Perbesaran potongan", cropHorizontal: "Posisi horizontal", cropVertical: "Posisi vertikal", cropDragHint: "Seret gambar di dalam bingkai untuk mengatur area potong.",
     bringToFront: "Pindahkan ke paling depan", sendToBack: "Pindahkan ke paling belakang", selectAll: "Pilih semua", paste: "Tempel", cut: "Potong", addSquareFrame: "Tambah bingkai kotak", addCircleFrame: "Tambah bingkai lingkaran", addRoundedFrame: "Tambah bingkai sudut bulat",
-
+    photoSheet: "Lembar foto", photoSheetHint: "Ubah kumpulan foto menjadi halaman siap cetak.", photoSheetSettings: "Pengaturan cepat", photoOrder: "Urutan foto", images: "foto", pages: "halaman", photoSheetAddFirst: "Mulai dengan menambahkan foto", photoSheetAddHint: "Pilih beberapa gambar sekaligus. Rekaluna akan menyusunnya otomatis.", chooseLayout: "Foto per halaman", paperAndDirection: "Kertas dan arah", photoPlacement: "Tepi foto", fitDescription: "Tampilkan foto secara utuh", cropDescription: "Penuhi kotak, potong bagian tepi", photoSheetPrint: "Cetak {pages} halaman", photoSheetReady: "Siap dicetak", photoSheetEmptyHint: "Halaman cetak akan muncul setelah kamu menambahkan foto.", reorderHint: "Seret foto untuk mengubah urutannya.", advancedMode: "Tata letak foto lanjutan", advancedModeHint: "Tampilkan jarak presisi dan rotasi foto otomatis di Lembar Foto.", advancedSettings: "Pengaturan lanjutan",
+    itemsPerPage: "Foto per halaman", gapMm: "Jarak (mm)", fitMode: "Penempatan gambar", sheetFit: "Pas (foto utuh)", sheetCrop: "Potong hingga penuh",
+    cutLines: "Garis potong tipis", autoRotate: "Putar foto otomatis", moveUp: "Naikkan", moveDown: "Turunkan", removePhoto: "Hapus foto",
+    addPhotos: "Tambah foto", dropPhotos: "Letakkan foto di sini atau pilih berkas.", photoSheetEmpty: "Tambahkan foto untuk melihat pratinjau halaman.",
+    photoSheetLocalNote: "Untuk saat ini hanya berkas gambar. Foto hanya berada di tab ini dan tidak diunggah atau masuk ke cadangan aplikasi. Preferensi tata letak tersimpan di perangkat ini.",
+    previousPage: "Halaman sebelumnya", nextPage: "Halaman berikutnya", photoSheetPrintNote: "Untuk hasil presisi, pilih ukuran Aktual / 100% dan nonaktifkan penskalaan printer. Untuk ekspor, pilih Simpan sebagai PDF pada tujuan cetak.",
+  
   },
 } as const;
 
