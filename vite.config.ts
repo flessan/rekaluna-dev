@@ -1,11 +1,13 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
+import { pdfAssets } from "./pdf-assets.config.ts";
 
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
     react(),
+    pdfAssets(),
     VitePWA({
       registerType: "autoUpdate",
       includeAssets: ["favicon.svg", "robots.txt"],
@@ -37,7 +39,8 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,svg,png,woff2,ico}"],
+        globPatterns: ["**/*.{js,mjs,css,html,svg,png,woff2,ico}", "pdf-assets/**/*.{bcmap,pfb,ttf,otf,wasm,icc}"],
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         // Keep the standalone donation page out of the SPA navigation fallback.
         navigateFallbackDenylist: [/^\/donate(?:\/.*)?$/],
       },
