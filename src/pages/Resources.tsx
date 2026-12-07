@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Icon } from "../lib/icons";
 import { useStorage } from "../lib/storage-hooks";
-import { storage, uid, type ResourceLink } from "../lib/storage";
+import { storage, uid, type ResourceCategory, type ResourceLink } from "../lib/storage";
 import { useToast } from "../lib/toast";
 import { Modal } from "../components/Modal";
-import { useI18n } from "../lib/i18n";
-import { usePageMotion, useScrollReveal } from "../lib/motion";
+import { useI18n, type MessageKey } from "../lib/i18n";
+import { usePageMotion } from "../lib/motion";
 
 const LINUX_SCRIPT_URL = "/install/linux/epson-l3210.sh";
 const LINUX_SCRIPT_PUBLIC_URL = "https://rekaluna.pages.dev/install/linux/epson-l3210.sh";
@@ -15,34 +15,45 @@ const LINUX_LOCAL_COMMAND = `curl -fL ${LINUX_SCRIPT_PUBLIC_URL} -o install-epso
 chmod +x install-epson-l3210.sh
 ./install-epson-l3210.sh`;
 
+const CATEGORIES: ResourceCategory[] = ["Driver", "Printing", "PDF", "Image", "Utility"];
+
+const BUILT_IN = [
+  { to: "/print?tool=photo-sheet", title: "builtinPhotoSheetTitle", desc: "builtinPhotoSheetDescription", icon: "image" },
+  { to: "/print", title: "builtinQuickPrintTitle", desc: "builtinQuickPrintDescription", icon: "print" },
+  { to: "/price", title: "builtinPriceTitle", desc: "builtinPriceDescription", icon: "calculator" },
+] as const;
+
 export default function ResourcesPage() {
   const { data, update } = useStorage();
   const navigate = useNavigate();
   const toast = useToast();
   const { t } = useI18n();
   const [q, setQ] = useState("");
-  const [cat, setCat] = useState<string>("All");
+  const [cat, setCat] = useState<"All" | ResourceCategory>("All");
+  const [brand, setBrand] = useState<string>("All");
   const [editing, setEditing] = useState<ResourceLink | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
   usePageMotion(contentRef, "resources");
-  useScrollReveal(contentRef, "[data-scroll-reveal]");
 
-  const categories = useMemo(() => {
-    const set = new Set(data.resources.map((r) => r.category));
-    return ["All", ...Array.from(set)];
+  const brands = useMemo(() => {
+    const set = new Set(data.resources.filter((r) => r.category === "Driver" && r.brand).map((r) => r.brand as string));
+    return Array.from(set);
   }, [data.resources]);
 
   const filtered = useMemo(() => {
     const query = q.trim().toLowerCase();
     return data.resources.filter((r) => {
+      if (cat === "Driver" && brand !== "All" && r.brand !== brand) return false;
       if (cat !== "All" && r.category !== cat) return false;
       if (!query) return true;
       return r.name.toLowerCase().includes(query)
         || r.url.toLowerCase().includes(query)
-        || (r.note ?? "").toLowerCase().includes(query);
+        || (r.note ?? "").toLowerCase().includes(query)
+        || (r.brand ?? "").toLowerCase().includes(query);
     });
-  }, [data.resources, q, cat]);
+  }, [data.resources, q, cat, brand]);
+  const browsing = !q.trim() && cat === "All";
 
   const isFav = (id: string) => data.favorites.some((f) => f.id === `res-${id}`);
   const toggleFav = (r: ResourceLink) => {
@@ -67,132 +78,189 @@ export default function ResourcesPage() {
     storage.addRecent({ kind: "resource", label: r.name, meta: r.category });
   };
 
-  // Allow AppShell FAB to open add-resource modal
+  // Allow the app shell to open the add-resource dialog
   useEffect(() => {
     const open = () => setAddOpen(true);
     window.addEventListener("rekaluna:add-resource", open);
     return () => window.removeEventListener("rekaluna:add-resource", open);
   }, []);
 
+  const groups = CATEGORIES
+    .map((category) => ({ category, items: filtered.filter((item) => item.category === category) }))
+    .filter((group) => group.items.length > 0);
+
   return (
-    <div ref={contentRef} className="max-w-6xl mx-auto space-y-5">
+    <div ref={contentRef} className="max-w-6xl mx-auto space-y-6">
       <div className="flex items-end justify-between gap-3 flex-wrap">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold tracking-tight">{t("resourceCenter")}</h1>
-          <p className="text-sm text-muted mt-1">{t("resourceDescription")}</p>
+        <div className="min-w-0">
+          <h1 className="text-[24px] md:text-3xl font-bold tracking-tight">{t("resourceCenter")}</h1>
+          <p className="text-sm text-muted mt-1.5">{t("resourceDescription")}</p>
         </div>
         <button className="btn btn-primary" onClick={() => setAddOpen(true)}>
           <Icon name="plus" /> {t("addResource")}
         </button>
       </div>
 
-      <section className="card p-4 md:p-5 flex flex-wrap items-center gap-3">
-        <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0" style={{ background: "color-mix(in srgb, var(--brand) 10%, transparent)", color: "var(--brand)" }}>
-          <Icon name="image" size="lg" />
+      {/* Search + filters ------------------------------------------------ */}
+      <section className="card p-3 flex flex-wrap items-center gap-3">
+        <div className="flex-1 min-w-[220px] flex items-center gap-2 border rounded-lg px-3" style={{ borderColor: "var(--line)" }}>
+          <Icon name="search" className="text-muted" />
+          <input
+            className="flex-1 bg-transparent outline-none text-sm py-2.5 min-w-0"
+            placeholder={t("searchResources")}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            aria-label={t("searchResources")}
+          />
+          {q && (
+            <button className="icon-btn !w-8 !h-8" onClick={() => setQ("")} aria-label={t("close")}>
+              <Icon name="xmark" size="sm" />
+            </button>
+          )}
         </div>
-        <div className="flex-1 min-w-[220px]">
-          <div className="label mb-1">{t("builtInTool")}</div>
-          <h2 className="font-semibold">{t("builtinPhotoSheetTitle")}</h2>
-          <p className="text-sm text-muted mt-0.5">{t("builtinPhotoSheetDescription")}</p>
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+          {(["All", ...CATEGORIES] as const).map((category) => (
+            <button
+              key={category}
+              onClick={() => { setCat(category); if (category !== "Driver") setBrand("All"); }}
+              aria-pressed={cat === category}
+              className={
+                "px-3 py-2 rounded-full text-[12.5px] whitespace-nowrap border transition-colors " +
+                (cat === category
+                  ? "bg-[color:var(--brand)] text-white border-[color:var(--brand)]"
+                  : "text-muted hover:bg-[color:var(--surface-3)]")
+              }
+              style={{ borderColor: cat === category ? "var(--brand)" : "var(--line)" }}
+            >
+              {category === "All" ? t("all") : t(categoryLabelKey(category))}
+            </button>
+          ))}
         </div>
-        <button className="btn btn-primary" onClick={() => navigate("/print?tool=photo-sheet")}>
-          <Icon name="image" /> {t("openPhotoSheet")}
-        </button>
       </section>
 
-      <LinuxPrintBanner
-        onCopy={async (command) => {
-          try {
-            await navigator.clipboard.writeText(command);
-            toast.push(t("linuxCommandCopied"));
-          } catch {
-            toast.push(t("linuxCopyFailed"));
-          }
-        }}
-      />
+      {/* Built-in tools --------------------------------------------------- */}
+      {browsing && (
+        <section className="motion-enter">
+          <div className="flex items-end justify-between gap-3 mb-3">
+            <div>
+              <h2 className="label">{t("builtInTools")}</h2>
+              <p className="text-[12.5px] text-muted mt-1">{t("builtInToolsHint")}</p>
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            {BUILT_IN.map((tool) => (
+              <button
+                key={tool.to}
+                onClick={() => navigate(tool.to)}
+                className="card p-4 text-left flex items-start gap-3 hover:border-[color:var(--brand-line)] transition-colors"
+              >
+                <span
+                  className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 text-white"
+                  style={{ background: "var(--brand)" }}
+                >
+                  <Icon name={tool.icon} />
+                </span>
+                <span className="min-w-0">
+                  <span className="flex items-center gap-1.5">
+                    <span className="font-semibold text-sm">{t(tool.title)}</span>
+                    <span className="chip chip-strong">{t("builtInBadge")}</span>
+                  </span>
+                  <span className="block text-[12px] text-muted mt-1 leading-relaxed">{t(tool.desc)}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
-      <div className="card p-3 flex items-center gap-2">
-        <Icon name="search" className="text-muted px-2" />
-        <input
-          className="flex-1 bg-transparent outline-none text-sm"
-          placeholder={t("searchResources")}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
+      {/* Driver finder ---------------------------------------------------- */}
+      {browsing && (
+        <section className="motion-enter">
+          <div className="mb-3">
+            <h2 className="label">{t("findDriver")}</h2>
+            <p className="text-[12.5px] text-muted mt-1">{t("findDriverHint")}</p>
+          </div>
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            {["All", ...brands].map((option) => (
+              <button
+                key={option}
+                onClick={() => { setBrand(option); setCat("Driver"); }}
+                className={
+                  "px-3.5 py-2 rounded-lg text-[12.5px] whitespace-nowrap border transition-colors " +
+                  (String(cat) === "Driver" && brand === option
+                    ? "bg-[color:var(--brand-soft)] text-[color:var(--brand-text)] border-[color:var(--brand-line)]"
+                    : "text-muted hover:bg-[color:var(--surface-3)]")
+                }
+                style={{ borderColor: "var(--line)" }}
+              >
+                {option === "All" ? t("brandAll") : option}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Printing setup (Linux) ------------------------------------------- */}
+      {browsing && cat === "All" && (
+        <LinuxPrintBanner
+          onCopy={async (command) => {
+            try {
+              await navigator.clipboard.writeText(command);
+              toast.push(t("linuxCommandCopied"));
+            } catch {
+              toast.push(t("linuxCopyFailed"));
+            }
+          }}
         />
-        {q && (
-          <button className="btn btn-ghost !p-2" onClick={() => setQ("")} aria-label={t("clear")}>
-            <Icon name="xmark" />
-          </button>
-        )}
-      </div>
+      )}
 
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar -mx-1 px-1">
-        {categories.map((c) => (
-          <button
-            key={c}
-            onClick={() => setCat(c)}
-            className={`px-3 py-1.5 rounded-full text-sm whitespace-nowrap border transition-snappy ${
-              cat === c ? "bg-[color:var(--brand)] text-white border-[color:var(--brand)]" : "hover:bg-[rgba(26,26,27,0.04)]"
-            }`}
-            style={{ borderColor: cat === c ? "var(--brand)" : "var(--line)" }}
-          >
-            {c === "All" ? t("all") : c === "Driver" ? t("driver") : c === "PDF" ? t("pdfCategory") : c === "Image" ? t("imageCategory") : c === "Utility" ? t("utility") : c === "Printing" ? t("printing") : c}
-          </button>
-        ))}
-      </div>
-
+      {/* Results ---------------------------------------------------------- */}
       {filtered.length === 0 ? (
         <div className="card p-10 text-center">
-          <div className="w-12 h-12 mx-auto rounded-full flex items-center justify-center mb-2" style={{ background: "color-mix(in srgb, var(--brand) 10%, transparent)", color: "var(--brand)" }}>
+          <div
+            className="w-12 h-12 mx-auto rounded-full flex items-center justify-center mb-2"
+            style={{ background: "var(--brand-soft)", color: "var(--brand-text)" }}
+          >
             <Icon name="folder" />
           </div>
           <p className="text-sm text-muted">{t("noResources")}</p>
         </div>
-      ) : (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {filtered.map((r) => (
-            <article key={r.id} data-scroll-reveal className="card overflow-hidden flex flex-col hover:shadow-soft transition-snappy group">
-              <div className="h-1" style={{ background: "color-mix(in srgb, var(--brand) 30%, var(--line))" }} />
-              <div className="p-4 flex flex-col gap-3 flex-1">
-                <div className="flex items-start gap-3">
-                  <div
-                    className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0"
-                    style={{ background: "color-mix(in srgb, var(--brand) 10%, transparent)", color: "var(--brand)" }}
-                  >
-                    <Icon name={iconFor(r.category)} size="lg" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <h3 className="font-semibold leading-snug">{r.name}</h3>
-                    <div className="text-[11px] text-muted mt-1 truncate">{resourceDomain(r.url)}</div>
-                  </div>
-                  <button
-                    onClick={() => toggleFav(r)}
-                    className={"w-8 h-8 rounded-lg flex items-center justify-center shrink-0 " + (isFav(r.id) ? "text-[color:var(--brand)]" : "text-muted hover:text-[color:var(--brand)]")}
-                    aria-label={isFav(r.id) ? t("unfavorite") : t("favorite")}
-                    title={isFav(r.id) ? t("unfavorite") : t("favorite")}
-                  >
-                    <Icon name="star" />
-                  </button>
-                </div>
-                <p className="text-sm text-muted leading-relaxed flex-1">
-                  {r.id === "res-pdfgear-add-pages"
-                    ? t("pdfGearSummary")
-                    : r.id === "res-deshkit-photo-sheet"
-                      ? t("deshKitSummary")
-                      : r.note || t("resourceNoDescription")}
-                </p>
-                <div className="flex items-center gap-2 pt-3 border-t" style={{ borderColor: "var(--line)" }}>
-                  <span className="chip">{r.category === "Driver" ? t("driver") : r.category === "PDF" ? t("pdfCategory") : r.category === "Image" ? t("imageCategory") : r.category === "Utility" ? t("utility") : r.category === "Printing" ? t("printing") : r.category}</span>
-                  <div className="flex-1" />
-                  <button onClick={() => setEditing(r)} className="btn btn-ghost !py-1.5 !px-2 text-xs text-muted">
-                    <Icon name="edit" /> {t("edit")}
-                  </button>
-                  <button onClick={() => openResource(r)} className="btn btn-secondary !py-1.5 text-xs">
-                    <Icon name="up-right-from-square" /> {t("open")}
-                  </button>
-                </div>
+      ) : browsing ? (
+        <div className="space-y-7">
+          {groups.map((group) => (
+            <section key={group.category}>
+              <div className="flex items-end justify-between gap-3 mb-3">
+                <h2 className="label">{t(categoryLabelKey(group.category))}</h2>
+                {group.category === "Printing" && (
+                  <span className="text-[11.5px] text-muted">{t("printingSetupHint")}</span>
+                )}
               </div>
-            </article>
+              <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
+                {group.items.map((resource) => (
+                  <ResourceCard
+                    key={resource.id}
+                    resource={resource}
+                    favourite={isFav(resource.id)}
+                    onToggleFavourite={() => toggleFav(resource)}
+                    onOpen={() => openResource(resource)}
+                    onEdit={() => setEditing(resource)}
+                  />
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
+          {filtered.map((resource) => (
+            <ResourceCard
+              key={resource.id}
+              resource={resource}
+              favourite={isFav(resource.id)}
+              onToggleFavourite={() => toggleFav(resource)}
+              onOpen={() => openResource(resource)}
+              onEdit={() => setEditing(resource)}
+            />
           ))}
         </div>
       )}
@@ -229,63 +297,119 @@ export default function ResourcesPage() {
   );
 }
 
+function ResourceCard({
+  resource,
+  favourite,
+  onToggleFavourite,
+  onOpen,
+  onEdit,
+}: {
+  resource: ResourceLink;
+  favourite: boolean;
+  onToggleFavourite: () => void;
+  onOpen: () => void;
+  onEdit: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <article className="card p-4 flex flex-col gap-3 hover:shadow-soft transition-shadow">
+      <div className="flex items-start gap-3">
+        <span
+          className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0"
+          style={{ background: "var(--brand-soft)", color: "var(--brand-text)" }}
+        >
+          <Icon name={iconFor(resource.category)} />
+        </span>
+        <div className="flex-1 min-w-0">
+          <h3 className="font-semibold leading-snug text-[14px]">{resource.name}</h3>
+          <div className="text-[11px] text-muted mt-1 truncate">{resourceDomain(resource.url)}</div>
+        </div>
+        <button
+          onClick={onToggleFavourite}
+          className={"icon-btn !w-9 !h-9 shrink-0 " + (favourite ? "text-[color:var(--brand-text)]" : "text-muted")}
+          aria-label={favourite ? t("unfavorite") : t("favorite")}
+          title={favourite ? t("unfavorite") : t("favorite")}
+        >
+          <Icon name="star" />
+        </button>
+      </div>
+      <p className="text-[12.5px] text-muted leading-relaxed flex-1">
+        {resource.note || t("resourceNoDescription")}
+      </p>
+      <div className="flex items-center gap-2 pt-3 border-t" style={{ borderColor: "var(--line)" }}>
+        <span className="chip">{t(categoryLabelKey(resource.category))}</span>
+        {resource.brand && <span className="chip">{resource.brand}</span>}
+        <div className="flex-1" />
+        <button onClick={onEdit} className="btn btn-ghost !py-1.5 !px-2 text-xs text-muted">
+          <Icon name="edit" /> <span className="hidden sm:inline">{t("edit")}</span>
+        </button>
+        <button onClick={onOpen} className="btn btn-secondary !py-1.5 text-xs">
+          <Icon name="up-right-from-square" /> {t("open")}
+        </button>
+      </div>
+    </article>
+  );
+}
+
 function LinuxPrintBanner({ onCopy }: { onCopy: (command: string) => void }) {
   const { t } = useI18n();
+  const [open, setOpen] = useState(false);
 
   return (
-    <section className="card p-4 md:p-5 space-y-4" aria-labelledby="linux-printing-title">
-      <div className="flex flex-wrap items-start gap-3">
-        <div
-          className="w-11 h-11 rounded-xl flex items-center justify-center text-white shrink-0"
+    <section className="card overflow-hidden" aria-labelledby="linux-printing-title">
+      <div className="p-4 flex flex-wrap items-center gap-3">
+        <span
+          className="w-10 h-10 rounded-lg flex items-center justify-center text-white shrink-0"
           style={{ background: "#252a30" }}
         >
-          <Icon name="terminal" size="lg" />
+          <Icon name="terminal" />
+        </span>
+        <div className="flex-1 min-w-[200px]">
+          <div className="label mb-0.5">{t("linuxSupportEyebrow")}</div>
+          <h2 id="linux-printing-title" className="font-semibold text-[15px]">{t("linuxSupportTitle")}</h2>
+          <p className="text-[12.5px] text-muted mt-1 leading-relaxed">{t("linuxSupportBody")}</p>
         </div>
-        <div className="flex-1 min-w-0">
-          <div className="label mb-1">{t("linuxSupportEyebrow")}</div>
-          <h2 id="linux-printing-title" className="text-lg md:text-xl font-bold tracking-tight">
-            {t("linuxSupportTitle")}
-          </h2>
-          <p className="text-sm text-muted mt-1 max-w-3xl">{t("linuxSupportBody")}</p>
-        </div>
-        <span className="chip">Arch · Debian/Ubuntu · Fedora · openSUSE</span>
-      </div>
-
-      <div className="grid lg:grid-cols-2 gap-3">
-        <div className="rounded-xl border p-3 min-w-0" style={{ borderColor: "var(--line)", background: "var(--canvas)" }}>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <div className="font-semibold text-sm">{t("linuxOneLineTitle")}</div>
-            <button className="btn btn-secondary !py-1.5 !px-2.5 text-xs" onClick={() => onCopy(LINUX_PIPE_COMMAND)}>
-              <Icon name="copy" /> {t("copyCommand")}
-            </button>
-          </div>
-          <pre className="text-xs leading-relaxed whitespace-pre-wrap break-all rounded-lg p-3 overflow-x-auto" style={{ background: "var(--surface)", color: "var(--ink)" }}>
-            <code>{LINUX_PIPE_COMMAND}</code>
-          </pre>
-        </div>
-
-        <div className="rounded-xl border p-3 min-w-0" style={{ borderColor: "var(--line)", background: "var(--canvas)" }}>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <div className="font-semibold text-sm">{t("linuxLocalTitle")}</div>
-            <button className="btn btn-secondary !py-1.5 !px-2.5 text-xs" onClick={() => onCopy(LINUX_LOCAL_COMMAND)}>
-              <Icon name="copy" /> {t("copyCommand")}
-            </button>
-          </div>
-          <pre className="text-xs leading-relaxed whitespace-pre-wrap break-all rounded-lg p-3 overflow-x-auto" style={{ background: "var(--surface)", color: "var(--ink)" }}>
-            <code>{LINUX_LOCAL_COMMAND}</code>
-          </pre>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <a className="btn btn-primary" href={LINUX_SCRIPT_URL} target="_blank" rel="noreferrer">
+        <button className="btn btn-secondary" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
           <Icon name="code" /> {t("viewScript")}
-        </a>
-        <p className="text-xs text-muted flex-1 min-w-[220px]">{t("linuxSafetyNote")}</p>
+        </button>
       </div>
-      <p className="text-xs text-muted border-t pt-3" style={{ borderColor: "var(--line)" }}>
-        {t("linuxModelFallback")}
-      </p>
+      {open && (
+        <div className="border-t p-4 space-y-3" style={{ borderColor: "var(--line)" }}>
+          <div className="grid lg:grid-cols-2 gap-3">
+            <div className="rounded-lg border p-3 min-w-0" style={{ borderColor: "var(--line)", background: "var(--surface-2)" }}>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="font-semibold text-sm">{t("linuxOneLineTitle")}</div>
+                <button className="btn btn-secondary !py-1.5 !px-2.5 text-xs" onClick={() => onCopy(LINUX_PIPE_COMMAND)}>
+                  <Icon name="copy" /> {t("copyCommand")}
+                </button>
+              </div>
+              <pre className="text-[11.5px] leading-relaxed whitespace-pre-wrap break-all rounded-lg p-3 overflow-x-auto mono" style={{ background: "var(--surface)", color: "var(--ink)" }}>
+                <code>{LINUX_PIPE_COMMAND}</code>
+              </pre>
+            </div>
+            <div className="rounded-lg border p-3 min-w-0" style={{ borderColor: "var(--line)", background: "var(--surface-2)" }}>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <div className="font-semibold text-sm">{t("linuxLocalTitle")}</div>
+                <button className="btn btn-secondary !py-1.5 !px-2.5 text-xs" onClick={() => onCopy(LINUX_LOCAL_COMMAND)}>
+                  <Icon name="copy" /> {t("copyCommand")}
+                </button>
+              </div>
+              <pre className="text-[11.5px] leading-relaxed whitespace-pre-wrap break-all rounded-lg p-3 overflow-x-auto mono" style={{ background: "var(--surface)", color: "var(--ink)" }}>
+                <code>{LINUX_LOCAL_COMMAND}</code>
+              </pre>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <a className="btn btn-primary" href={LINUX_SCRIPT_URL} target="_blank" rel="noreferrer">
+              <Icon name="code" /> {t("viewScript")}
+            </a>
+            <p className="text-xs text-muted flex-1 min-w-[220px]">{t("linuxSafetyNote")}</p>
+          </div>
+          <p className="text-xs text-muted border-t pt-3" style={{ borderColor: "var(--line)" }}>
+            {t("linuxModelFallback")}
+          </p>
+        </div>
+      )}
     </section>
   );
 }
@@ -298,8 +422,8 @@ function resourceDomain(url: string) {
   }
 }
 
-function iconFor(cat: string) {
-  switch (cat) {
+function iconFor(category: string) {
+  switch (category) {
     case "PDF":
       return "file-pdf";
     case "Image":
@@ -310,6 +434,21 @@ function iconFor(cat: string) {
       return "print";
     default:
       return "link";
+  }
+}
+
+function categoryLabelKey(category: ResourceCategory): MessageKey {
+  switch (category) {
+    case "PDF":
+      return "pdfCategory";
+    case "Image":
+      return "imageCategory";
+    case "Driver":
+      return "driver";
+    case "Printing":
+      return "printing";
+    default:
+      return "utility";
   }
 }
 
@@ -329,7 +468,7 @@ function ResourceModal({
   const { t } = useI18n();
   const [name, setName] = useState(initial?.name ?? "");
   const [url, setUrl] = useState(initial?.url ?? "");
-  const [category, setCategory] = useState(initial?.category ?? "Utility");
+  const [category, setCategory] = useState<ResourceCategory>(initial?.category ?? "Utility");
   const [note, setNote] = useState(initial?.note ?? "");
 
   // reset when initial/modal open changes
@@ -365,8 +504,9 @@ function ResourceModal({
                 id: initial?.id ?? uid(),
                 name: name.trim(),
                 url: normalized,
-                category: category.trim() || "Utility",
+                category,
                 note: note.trim() || undefined,
+                brand: initial?.brand,
               });
             }}
           >
@@ -387,7 +527,11 @@ function ResourceModal({
         <div className="grid grid-cols-2 gap-3">
           <div>
             <div className="label mb-1">{t("categoryLabel")}</div>
-            <input className="input" value={category} onChange={(e) => setCategory(e.target.value)} placeholder={t("categoryExample")} />
+            <select className="input" value={category} onChange={(e) => setCategory(e.target.value as ResourceCategory)}>
+              {CATEGORIES.map((option) => (
+                <option key={option} value={option}>{t(categoryLabelKey(option))}</option>
+              ))}
+            </select>
           </div>
           <div>
             <div className="label mb-1">{t("optionalNoteLabel")}</div>

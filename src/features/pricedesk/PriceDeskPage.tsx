@@ -6,6 +6,8 @@ import { useToast } from "../../lib/toast";
 import { useI18n } from "../../lib/i18n";
 import { animateControlPress, useOverlayMotion, usePageMotion, useValueFeedback } from "../../lib/motion";
 import { useDialogAccessibility } from "../../lib/dialog-accessibility";
+import { Modal, BottomSheet } from "../../components/Modal";
+import { useMediaQuery } from "../../lib/useMediaQuery";
 
 export default function PriceDeskPage() {
   const { data, update } = useStorage();
@@ -18,11 +20,15 @@ export default function PriceDeskPage() {
   const [customPrice, setCustomPrice] = useState<string>("");
   const [customName, setCustomName] = useState<string>("");
   const [editServices, setEditServices] = useState(false);
+  const [editingService, setEditingService] = useState<Service | null>(null);
   const [calculatorExpression, setCalculatorExpression] = useState("");
   const [calculatorEvaluated, setCalculatorEvaluated] = useState(false);
+  const [cashSheetOpen, setCashSheetOpen] = useState(false);
+  const [calcSheetOpen, setCalcSheetOpen] = useState(false);
   const lastRemoved = useRef<{ items: TransactionItem[]; index: number } | null>(null);
   const totalRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
+  const isWide = useMediaQuery("(min-width: 1024px)");
   usePageMotion(pageRef, "price-desk");
 
   const total = useMemo(() => items.reduce((s, it) => s + it.price * it.qty, 0), [items]);
@@ -64,7 +70,7 @@ export default function PriceDeskPage() {
           ? String(calculatorResult.value)
           : current;
       if (operator === ".") {
-        const currentNumber = next.split(/[+\-*/()]/).pop() ?? "";
+        const currentNumber = next.split(/[+\-*/]/).pop() ?? "";
         if (currentNumber.includes(".")) return next;
         if (!currentNumber) next += "0";
       }
@@ -81,8 +87,7 @@ export default function PriceDeskPage() {
   };
 
   useEffect(() => {
-    storage.addRecent({ kind: "price", label: "Price Desk opened", meta: format.rupiah(total) });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    storage.addRecent({ kind: "price", label: "Price Desk opened" });
   }, []);
 
   const addItem = (name: string, price: number, serviceId?: string) => {
@@ -178,30 +183,172 @@ export default function PriceDeskPage() {
         services: exists ? d.services.map((s) => (s.id === svc.id ? svc : s)) : [...d.services, svc],
       };
     });
+    setEditingService(null);
   };
 
   const deleteService = (id: string) => {
     update((d) => ({ ...d, services: d.services.filter((s) => s.id !== id) }));
+    setEditingService(null);
   };
 
   const copyTotal = () => {
     navigator.clipboard?.writeText(`${format.rupiah(total)}`).then(() => toast.push(t("totalCopied")));
   };
 
-  // Keyboard: numeric quick money via Numpad numbers mapped via Shift? Too complex. Skip.
+  const cashPanel = (
+    <div className="space-y-3">
+      <div>
+        <div className="label mb-1.5">{t("amountReceived")}</div>
+        <div className="flex items-center gap-2">
+          <span className="text-sm text-muted">Rp</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            className="input num font-bold text-lg"
+            aria-label={t("amountReceived")}
+            placeholder="0"
+            value={cashGiven ? format.number(cashGiven) : ""}
+            onChange={(e) => setCashGiven(format.parse(e.target.value))}
+          />
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <button onClick={() => setCashGiven(total)} className="btn btn-secondary">{t("exact")}</button>
+        <button onClick={() => setCashGiven(0)} className="btn btn-secondary text-muted">{t("reset")}</button>
+      </div>
+      <hr className="perf" />
+      <div className="grid grid-cols-2 gap-3 text-sm">
+        <div>
+          <div className="text-[11px] uppercase text-muted">{t("expected")}</div>
+          <div className="num font-semibold">{format.rupiah(total)}</div>
+        </div>
+        <div>
+          <div className="text-[11px] uppercase text-muted">{t("received")}</div>
+          <div className="num font-semibold">{format.rupiah(cashGiven)}</div>
+        </div>
+      </div>
+      <div
+        className="rounded-xl p-3 text-center"
+        style={{
+          background: cashGiven === 0
+            ? "color-mix(in srgb, var(--ink) 4%, transparent)"
+            : change >= 0
+              ? "var(--ok-soft)"
+              : "var(--danger-soft)",
+          color: cashGiven === 0 ? "var(--muted)" : change >= 0 ? "var(--ok)" : "var(--danger)",
+        }}
+      >
+        <div className="text-[11px] uppercase tracking-wide">
+          {cashGiven === 0 || change >= 0 ? t("change") : t("short")}
+        </div>
+        <div className="num text-2xl font-bold">
+          {cashGiven === 0 ? "-" : format.rupiah(Math.abs(change))}
+        </div>
+      </div>
+      <p className="text-[11.5px] text-muted leading-relaxed">{t("cashModeTip")}</p>
+    </div>
+  );
+
+  const calculator = (
+    <section className="space-y-3" aria-label={t("calculator")}>
+      <div className="flex items-center justify-between">
+        <div className="font-semibold text-sm flex items-center gap-2">
+          <Icon name="calculator" /> {t("calculator")}
+        </div>
+        <span className="chip">+ − × ÷</span>
+      </div>
+      <div className="rounded-xl p-3 space-y-1" style={{ background: "var(--surface-2)" }}>
+        <input
+          type="text"
+          inputMode="decimal"
+          aria-label={t("calculatorExpression")}
+          autoComplete="off"
+          spellCheck={false}
+          value={calculatorExpression}
+          onChange={(event) => {
+            setCalculatorExpression(event.target.value.replace(/[^0-9()+\-*/.,×÷\s]/g, "").replace(/,/g, "."));
+            setCalculatorEvaluated(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              inputCalculator("=");
+            } else if (event.key === "Escape") {
+              setCalculatorExpression("");
+              setCalculatorEvaluated(false);
+            }
+          }}
+          placeholder="0"
+          className="w-full bg-transparent text-right text-sm num outline-none min-h-7"
+        />
+        <div className="text-right min-h-9 flex items-end justify-end">
+          {calculatorResult.value !== null ? (
+            <output className="num text-2xl font-bold tracking-tight" aria-live="polite">
+              {formatCalculatorNumber(calculatorResult.value)}
+            </output>
+          ) : calculatorResult.error ? (
+            <span className="text-xs" style={{ color: "var(--danger)" }}>{t("calculatorInvalid")}</span>
+          ) : (
+            <span className="text-xs text-muted">{t("calculatorHint")}</span>
+          )}
+        </div>
+      </div>
+      <div className="grid grid-cols-4 gap-1.5">
+        {[
+          "C", "⌫", "(", ")",
+          "7", "8", "9", "÷",
+          "4", "5", "6", "×",
+          "1", "2", "3", "-",
+          "0", ".", "+", "=",
+        ].map((key) => (
+          <button
+            key={key}
+            type="button"
+            onPointerDown={(event) => animateControlPress(event.currentTarget)}
+            onClick={() => inputCalculator(key)}
+            className={
+              "min-h-[44px] rounded-lg border py-2.5 text-sm font-semibold transition-colors active:scale-[.97] " +
+              (key === "="
+                ? "bg-[color:var(--brand)] text-white border-[color:var(--brand)]"
+                : ["÷", "×", "-", "+", "(", ")"].includes(key)
+                  ? "text-[color:var(--brand-text)] border-[color:var(--line)] hover:bg-[color:var(--surface-3)]"
+                  : key === "C"
+                    ? "text-[color:var(--danger)] border-[color:var(--line)] hover:bg-[color:var(--surface-3)]"
+                    : "border-[color:var(--line)] hover:bg-[color:var(--surface-3)]")
+            }
+          >
+            {key}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="btn btn-secondary w-full"
+        onClick={addCalculatorResult}
+        disabled={calculatorResult.value === null || calculatorResult.value <= 0}
+      >
+        <Icon name="plus" /> {t("calculatorUseResult")}
+      </button>
+      <p className="text-[11.5px] text-muted leading-relaxed">{t("calculatorRoundingHint")}</p>
+    </section>
+  );
 
   return (
-    <div ref={pageRef} className="max-w-6xl mx-auto">
-      <div className="flex items-end justify-between mb-5 gap-3 flex-wrap motion-enter">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-bold tracking-tight">{t("priceDesk")}</h1>
-          <p className="text-sm text-muted mt-1">{t("priceSubtitle")}</p>
+    <div ref={pageRef} className="max-w-6xl mx-auto pb-24 lg:pb-0">
+      <div className="flex items-end justify-between mb-5 gap-3 flex-wrap">
+        <div className="min-w-0">
+          <h1 className="text-[24px] md:text-3xl font-bold tracking-tight">{t("priceDesk")}</h1>
+          <p className="text-sm text-muted mt-1.5">{t("priceDeskHint")}</p>
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={() => setFastMoneyMode((v) => !v)}
-            className={`btn ${fastMoneyMode ? "btn-primary" : "btn-secondary"}`}
-            title={t("cashMode")}
+            aria-pressed={fastMoneyMode}
+            className={
+              "btn " +
+              (fastMoneyMode ? "btn-primary" : "btn-secondary")
+            }
+            title={t("cashModeTip")}
           >
             <Icon name="cash" /> {fastMoneyMode ? t("cashModeOn") : t("cashMode")}
           </button>
@@ -211,67 +358,13 @@ export default function PriceDeskPage() {
         </div>
       </div>
 
-      <div className="grid md:grid-cols-[340px_1fr_300px] gap-4">
-        {/* Services / Quick money */}
-        <section className="card p-4 space-y-4 h-fit md:sticky md:top-20 order-2 md:order-1 motion-enter">
+      <div className="grid lg:grid-cols-[340px_minmax(0,1fr)_330px] gap-4 items-start">
+        {/* Money + services --------------------------------------------- */}
+        <section className="card p-4 space-y-5 lg:sticky lg:top-20 order-1 motion-enter">
           <div>
-            <div className="label mb-2">{t("services")}</div>
-            <div className="grid grid-cols-2 gap-2">
-              {data.services.map((s) => (
-                <div key={s.id} className="relative group">
-                  <button
-                    onPointerDown={(event) => animateControlPress(event.currentTarget)}
-                    onClick={() => {
-                      if (editServices) return;
-                      addItem(s.name, s.price, s.id);
-                    }}
-                    className={`w-full rounded-xl border text-left px-3 py-3 transition-snappy ${
-                      editServices ? "cursor-default" : "hover:border-[color:var(--brand)] hover:text-[color:var(--brand)]"
-                    }`}
-                    style={{ borderColor: "var(--line)", background: "var(--surface)" }}
-                  >
-                    <div className="text-[11px] text-muted uppercase tracking-wide">
-                      {editServices ? t("tapToEdit") : t("tapToAdd")}
-                    </div>
-                    <div className="font-semibold text-sm truncate mt-0.5">{s.name}</div>
-                    <div className="num text-sm mt-0.5" style={{ color: "var(--brand)" }}>{format.rupiah(s.price)}</div>
-                  </button>
-                  {editServices && (
-                    <ServiceEditor
-                      svc={s}
-                      onSave={saveService}
-                      onDelete={() => deleteService(s.id)}
-                    />
-                  )}
-                </div>
-              ))}
-              {editServices && (
-                <button
-                  onClick={() => {
-                    const svc: Service = { id: "svc-" + uid(), name: t("newService"), price: 1000 };
-                    saveService(svc);
-                  }}
-                  className="w-full rounded-xl border border-dashed px-3 py-3 text-sm text-muted hover:text-[color:var(--brand)] hover:border-[color:var(--brand)] transition-snappy"
-                  style={{ borderColor: "var(--line)" }}
-                >
-                  <Icon name="plus" /> {t("addService")}
-                </button>
-              )}
-              {!editServices && (
-                <button
-                  onClick={() => setCustomOpen(true)}
-                  className="w-full rounded-xl border border-dashed px-3 py-3 text-sm text-muted hover:text-[color:var(--brand)] hover:border-[color:var(--brand)] transition-snappy"
-                  style={{ borderColor: "var(--line)" }}
-                >
-                  <Icon name="plus" /> {t("custom")}
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center justify-between mb-2.5">
               <div className="label">{t("quickMoney")}</div>
+              {fastMoneyMode && <span className="chip chip-strong">{t("cashModeOn")}</span>}
             </div>
             <div className="grid grid-cols-3 gap-2">
               {data.settings.quickMoney.map((amt) => (
@@ -286,60 +379,124 @@ export default function PriceDeskPage() {
               ))}
             </div>
           </div>
+
+          <div>
+            <div className="label mb-2.5">{t("services")}</div>
+            <div className="grid grid-cols-2 gap-2">
+              {data.services.map((s) => (
+                <div key={s.id} className="relative">
+                  <button
+                    onPointerDown={(event) => animateControlPress(event.currentTarget)}
+                    onClick={() => {
+                      if (editServices) {
+                        setEditingService(s);
+                        return;
+                      }
+                      addItem(s.name, s.price, s.id);
+                    }}
+                    className={
+                      "w-full rounded-lg border text-left px-3 py-3 transition-colors " +
+                      (editServices
+                        ? "border-dashed cursor-pointer hover:bg-[color:var(--surface-3)]"
+                        : "hover:border-[color:var(--brand-line)] hover:text-[color:var(--brand-text)]")
+                    }
+                    style={{ borderColor: "var(--line)", background: "var(--surface)" }}
+                  >
+                    <div className="font-semibold text-[13.5px] leading-snug line-clamp-2">{s.name}</div>
+                    <div className="num text-sm mt-0.5" style={{ color: "var(--brand-text)" }}>{format.rupiah(s.price)}</div>
+                  </button>
+                </div>
+              ))}
+              {editServices ? (
+                <button
+                  onClick={() => setEditingService({ id: "svc-" + uid(), name: t("newService"), price: 1000 })}
+                  className="w-full rounded-lg border border-dashed px-3 py-3 text-sm text-muted hover:text-[color:var(--brand-text)] hover:border-[color:var(--brand)] transition-colors"
+                  style={{ borderColor: "var(--line)" }}
+                >
+                  <Icon name="plus" /> {t("addService")}
+                </button>
+              ) : (
+                <button
+                  onClick={() => setCustomOpen(true)}
+                  className="w-full rounded-lg border border-dashed px-3 py-3 text-sm text-muted hover:text-[color:var(--brand-text)] hover:border-[color:var(--brand)] transition-colors"
+                  style={{ borderColor: "var(--line)" }}
+                >
+                  <Icon name="plus" /> {t("custom")}
+                </button>
+              )}
+            </div>
+            {editServices && (
+              <p className="text-[11.5px] text-muted mt-2.5 leading-relaxed">{t("editServicesHint")}</p>
+            )}
+          </div>
         </section>
 
-        {/* Transaction */}
-        <section className="card order-1 md:order-2 motion-enter">
+        {/* Transaction ---------------------------------------------------- */}
+        <section className="card order-2 motion-enter">
           <div className="px-4 py-3 flex items-center justify-between border-b" style={{ borderColor: "var(--line)" }}>
             <div className="font-semibold flex items-center gap-2">
               <Icon name="cash" /> {t("transaction")}
             </div>
             <div className="flex items-center gap-1">
-              <button onClick={undo} className="btn btn-ghost !py-1.5 !px-2 text-xs" title={t("undoLast")}>
-                <Icon name="undo" /> {t("undo")}
+              <button onClick={undo} className="icon-btn !w-9 !h-9" title={t("undoLast")} aria-label={t("undoLast")}>
+                <Icon name="undo" />
               </button>
-              <button onClick={clear} className="btn btn-danger !py-1.5 !px-2 text-xs" title={t("clearAll")}>
-                <Icon name="trash" /> {t("clearAll")}
+              <button onClick={clear} className="icon-btn !w-9 !h-9" title={t("clearAll")} aria-label={t("clearAll")}>
+                <Icon name="trash" />
               </button>
             </div>
           </div>
 
           {items.length === 0 ? (
-            <div className="py-16 px-6 text-center">
-              <div className="w-14 h-14 mx-auto rounded-full flex items-center justify-center mb-3" style={{ background: "color-mix(in srgb, var(--brand) 10%, transparent)", color: "var(--brand)" }}>
+            <div className="py-14 px-6 text-center">
+              <div className="w-14 h-14 mx-auto rounded-full flex items-center justify-center mb-3" style={{ background: "var(--brand-soft)", color: "var(--brand-text)" }}>
                 <Icon name="calculator" size="lg" />
               </div>
               <div className="font-semibold">{t("readyToCalculate")}</div>
-              <p className="text-sm text-muted mt-1 max-w-sm mx-auto">
+              <p className="text-sm text-muted mt-1 max-w-sm mx-auto leading-relaxed">
                 {t("calculateHint")}
               </p>
             </div>
           ) : (
             <ul className="divide-y" style={{ borderColor: "var(--line)" }}>
               {items.map((it) => (
-                <li key={it.id} className="px-4 py-3 flex items-center gap-3 group">
+                <li key={it.id} className="px-4 py-3 flex items-center gap-3">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-sm truncate">{it.name}</span>
                       <button
-                        className="opacity-0 group-hover:opacity-100 text-muted hover:text-[color:var(--brand)] text-xs transition"
+                        className="text-muted hover:text-[color:var(--brand-text)] text-xs transition-colors"
                         onClick={() => duplicateItem(it.id)}
                         title={t("duplicate")}
+                        aria-label={t("duplicate")}
                       >
-                        <Icon name="copy" />
+                        <Icon name="copy" size="sm" />
                       </button>
                     </div>
-                    <div className="flex items-center gap-2 mt-1">
+                    <div className="flex items-center gap-2 mt-1.5">
                       <div className="flex items-center border rounded-md text-xs" style={{ borderColor: "var(--line)" }}>
-                        <button className="w-7 h-7 flex items-center justify-center hover:bg-[rgba(26,26,27,0.04)]" onClick={() => updateQty(it.id, -1)}><Icon name="minus" size="2xs" /></button>
+                        <button
+                          className="w-8 h-8 flex items-center justify-center hover:bg-[color:var(--surface-3)]"
+                          onClick={() => updateQty(it.id, -1)}
+                          aria-label={`${t("itemQty")} -`}
+                        >
+                          <Icon name="minus" size="2xs" />
+                        </button>
                         <input
                           type="text"
                           inputMode="numeric"
+                          aria-label={t("itemQty")}
                           className="w-10 text-center bg-transparent outline-none num font-semibold text-xs"
                           value={it.qty}
                           onChange={(e) => setItemQty(it.id, Number(e.target.value.replace(/[^0-9]/g, "")))}
                         />
-                        <button className="w-7 h-7 flex items-center justify-center hover:bg-[rgba(26,26,27,0.04)]" onClick={() => updateQty(it.id, 1)}><Icon name="plus" size="2xs" /></button>
+                        <button
+                          className="w-8 h-8 flex items-center justify-center hover:bg-[color:var(--surface-3)]"
+                          onClick={() => updateQty(it.id, 1)}
+                          aria-label={`${t("itemQty")} +`}
+                        >
+                          <Icon name="plus" size="2xs" />
+                        </button>
                       </div>
                       <span className="text-muted text-xs">×</span>
                       <div className="flex items-center gap-1">
@@ -347,12 +504,18 @@ export default function PriceDeskPage() {
                         <input
                           type="text"
                           inputMode="numeric"
+                          aria-label={t("servicePrice")}
                           className="w-20 bg-transparent outline-none num text-xs font-medium"
                           value={format.number(it.price)}
                           onChange={(e) => setItemPrice(it.id, format.parse(e.target.value))}
                         />
                       </div>
-                      <button onClick={() => removeItem(it.id)} className="ml-auto text-muted hover:text-[color:#b42318] text-xs" title={t("remove")}>
+                      <button
+                        onClick={() => removeItem(it.id)}
+                        className="ml-auto text-muted hover:text-[color:var(--danger)] text-xs"
+                        title={t("remove")}
+                        aria-label={t("remove")}
+                      >
                         <Icon name="trash" />
                       </button>
                     </div>
@@ -364,166 +527,67 @@ export default function PriceDeskPage() {
           )}
 
           {/* Total bar */}
-          <div className="px-4 py-4 border-t flex items-center justify-between" style={{ borderColor: "var(--line)", background: "color-mix(in srgb, var(--brand) 4%, transparent)" }}>
+          <div
+            className="px-4 py-4 border-t flex items-center justify-between gap-3"
+            style={{ borderColor: "var(--line)", background: "var(--brand-soft)" }}
+          >
             <div>
-              <div className="text-xs uppercase tracking-wide text-muted">{t("total")}</div>
+              <div className="text-[11px] uppercase tracking-wide text-muted">{t("total")}</div>
               <div ref={totalRef} className="num text-3xl md:text-4xl font-extrabold tracking-tight">
                 {format.rupiah(total)}
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <button onClick={copyTotal} className="btn btn-secondary" title={t("copyTotal")}>
-                <Icon name="copy" /> {t("copy")}
+              <button onClick={copyTotal} className="icon-btn" title={t("copyTotal")} aria-label={t("copyTotal")}>
+                <Icon name="copy" />
               </button>
             </div>
           </div>
         </section>
 
-        {/* Cash check */}
-        <aside className="card p-4 space-y-3 h-fit md:sticky md:top-20 order-3 motion-enter">
-          <div className="label">{t("cashCheck")}</div>
-          <div>
-            <div className="text-xs text-muted mb-1">{t("amountReceived")}</div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted">Rp</span>
-              <input
-                type="text"
-                inputMode="numeric"
-                className="input num font-bold text-lg"
-                placeholder="0"
-                value={cashGiven ? format.number(cashGiven) : ""}
-                onChange={(e) => setCashGiven(format.parse(e.target.value))}
-              />
-            </div>
+        {/* Cash + calculator ---------------------------------------------- */}
+        <aside className="order-3 space-y-4 lg:sticky lg:top-20 motion-enter hidden lg:block">
+          <div className="card p-4">
+            <div className="label mb-3">{t("cashCheck")}</div>
+            {cashPanel}
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              onClick={() => setCashGiven(total)}
-              className="btn btn-secondary"
-            >
-              {t("exact")}
-            </button>
-            <button
-              onClick={() => setCashGiven(0)}
-              className="btn btn-ghost text-muted border"
-              style={{ borderColor: "var(--line)" }}
-            >
-              {t("reset")}
-            </button>
-          </div>
-          <hr className="sep" />
-          <div className="grid grid-cols-2 gap-3 text-sm">
-            <div>
-              <div className="text-[11px] uppercase text-muted">{t("expected")}</div>
-              <div className="num font-semibold">{format.rupiah(total)}</div>
-            </div>
-            <div>
-              <div className="text-[11px] uppercase text-muted">{t("received")}</div>
-              <div className="num font-semibold">{format.rupiah(cashGiven)}</div>
-            </div>
-          </div>
-          <div
-            className="rounded-xl p-3 text-center"
-            style={{
-              background: cashGiven === 0
-                ? "color-mix(in srgb, var(--ink) 4%, transparent)"
-                : change >= 0
-                ? "rgba(22,163,74,0.10)"
-                : "rgba(180,35,24,0.10)",
-              color: cashGiven === 0 ? "var(--muted)" : change >= 0 ? "#15803d" : "#b42318",
-            }}
-          >
-            <div className="text-[11px] uppercase tracking-wide">
-              {cashGiven === 0 ? t("change") : change >= 0 ? t("change") : t("short")}
-            </div>
-            <div className="num text-2xl font-bold">
-              {cashGiven === 0 ? "-" : format.rupiah(Math.abs(change))}
-            </div>
-          </div>
-          <div className="text-[11px] text-muted text-center leading-relaxed pt-1">
-            {t("cashModeTip")}
-          </div>
-          <section className="border-t pt-4 space-y-3" style={{ borderColor: "var(--line)" }} aria-label={t("calculator")}>
-            <div className="flex items-center justify-between">
-              <div className="font-semibold text-sm flex items-center gap-2">
-                <Icon name="calculator" /> {t("calculator")}
-              </div>
-              <span className="chip">+ − × ÷</span>
-            </div>
-            <div className="rounded-xl p-3 space-y-1" style={{ background: "var(--canvas)" }}>
-              <input
-                type="text"
-                inputMode="decimal"
-                aria-label={t("calculatorExpression")}
-                autoComplete="off"
-                spellCheck={false}
-                value={calculatorExpression}
-                onChange={(event) => {
-                  setCalculatorExpression(event.target.value.replace(/[^0-9()+\-*/.,×÷\s]/g, "").replace(/,/g, "."));
-                  setCalculatorEvaluated(false);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    inputCalculator("=");
-                  } else if (event.key === "Escape") {
-                    setCalculatorExpression("");
-                    setCalculatorEvaluated(false);
-                  }
-                }}
-                placeholder="0"
-                className="w-full bg-transparent text-right text-sm num outline-none"
-              />
-              <div className="text-right min-h-9 flex items-end justify-end">
-                {calculatorResult.value !== null ? (
-                  <output className="num text-2xl font-bold tracking-tight" aria-live="polite">
-                    {formatCalculatorNumber(calculatorResult.value)}
-                  </output>
-                ) : calculatorResult.error ? (
-                  <span className="text-xs text-red-600">{t("calculatorInvalid")}</span>
-                ) : (
-                  <span className="text-xs text-muted">{t("calculatorHint")}</span>
-                )}
-              </div>
-            </div>
-            <div className="grid grid-cols-4 gap-1.5">
-              {[
-                "C", "⌫", "(", ")",
-                "7", "8", "9", "÷",
-                "4", "5", "6", "×",
-                "1", "2", "3", "-",
-                "0", ".", "+", "=",
-              ].map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onPointerDown={(event) => animateControlPress(event.currentTarget)}
-                  onClick={() => inputCalculator(key)}
-                  className={"min-h-[42px] rounded-lg border py-2.5 text-sm font-semibold transition-snappy active:scale-[.97] " + (
-                    key === "="
-                      ? "bg-[color:var(--brand)] text-white border-[color:var(--brand)]"
-                      : ["÷", "×", "-", "+", "(", ")"].includes(key)
-                        ? "text-[color:var(--brand)] border-[color:var(--line)] hover:bg-[color:var(--canvas)]"
-                        : key === "C"
-                          ? "text-red-600 border-[color:var(--line)] hover:bg-[color:var(--canvas)]"
-                          : "border-[color:var(--line)] hover:bg-[color:var(--canvas)]"
-                  )}
-                >
-                  {key}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary w-full"
-              onClick={addCalculatorResult}
-              disabled={calculatorResult.value === null || calculatorResult.value <= 0}
-            >
-              <Icon name="plus" /> {t("calculatorUseResult")}
-            </button>
-            <p className="text-[11px] text-muted leading-relaxed">{t("calculatorRoundingHint")}</p>
-          </section>
+          <div className="card p-4">{calculator}</div>
         </aside>
+      </div>
+
+      {/* Mobile summary bar --------------------------------------------- */}
+      <div
+        className="lg:hidden fixed inset-x-0 z-20 border-t px-4 py-2.5 flex items-center gap-3"
+        style={{
+          borderColor: "var(--line)",
+          background: "color-mix(in srgb, var(--surface) 96%, transparent)",
+          backdropFilter: "blur(10px)",
+          bottom: "calc(4.25rem + env(safe-area-inset-bottom))",
+        }}
+      >
+        <div className="min-w-0">
+          <div className="text-[10.5px] uppercase tracking-wide text-muted">{t("total")}</div>
+          <div className="num text-xl font-extrabold leading-tight">{format.rupiah(total)}</div>
+        </div>
+        <div className="ml-auto flex items-center gap-2 shrink-0">
+          <button
+            className="btn btn-secondary !px-3"
+            onClick={() => setCalcSheetOpen(true)}
+            aria-label={t("calculator")}
+          >
+            <Icon name="calculator" />
+          </button>
+          <button
+            className="btn btn-secondary !px-3"
+            onClick={() => setCashSheetOpen(true)}
+          >
+            <Icon name="cash" />
+            <span className="hidden sm:inline">
+              {cashGiven > 0 ? `${t("change")} ${format.rupiah(Math.abs(change))}` : t("openCashPanel")}
+            </span>
+            <span className="sm:hidden">{t("cash")}</span>
+          </button>
+        </div>
       </div>
 
       {customOpen && (
@@ -535,6 +599,28 @@ export default function PriceDeskPage() {
           onCancel={() => setCustomOpen(false)}
           onAdd={addCustom}
         />
+      )}
+
+      {editingService && (
+        <ServiceModal
+          service={editingService}
+          isNew={!data.services.some((s) => s.id === editingService.id)}
+          onCancel={() => setEditingService(null)}
+          onSave={saveService}
+          onDelete={() => deleteService(editingService.id)}
+        />
+      )}
+
+      {!isWide && (
+        <BottomSheet open={cashSheetOpen} onClose={() => setCashSheetOpen(false)} title={t("cashPanelTitle")}>
+          <div className="pb-2">{cashPanel}</div>
+        </BottomSheet>
+      )}
+
+      {!isWide && (
+        <BottomSheet open={calcSheetOpen} onClose={() => setCalcSheetOpen(false)} title={t("calculator")}>
+          <div className="pb-2">{calculator}</div>
+        </BottomSheet>
       )}
     </div>
   );
@@ -648,45 +734,62 @@ function evaluateCalculatorExpression(expression: string): number {
   return clean(result);
 }
 
-function ServiceEditor({
-  svc,
+function ServiceModal({
+  service,
+  isNew,
   onSave,
   onDelete,
+  onCancel,
 }: {
-  svc: Service;
+  service: Service;
+  isNew: boolean;
   onSave: (s: Service) => void;
   onDelete: () => void;
+  onCancel: () => void;
 }) {
   const { t } = useI18n();
-  const [name, setName] = useState(svc.name);
-  const [price, setPrice] = useState(String(svc.price));
+  const [name, setName] = useState(service.name);
+  const [price, setPrice] = useState(String(service.price));
   return (
-    <div className="absolute inset-0 card p-2.5 flex flex-col gap-1.5 z-10">
-      <input
-        className="input !py-1.5 text-xs"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        placeholder={t("serviceName")}
-      />
-      <input
-        className="input !py-1.5 text-xs num"
-        value={price}
-        inputMode="numeric"
-        onChange={(e) => setPrice(e.target.value.replace(/[^0-9]/g, ""))}
-        placeholder={t("price")}
-      />
-      <div className="flex gap-1">
-        <button
-          className="btn btn-primary !py-1 !px-2 text-xs flex-1"
-          onClick={() => onSave({ ...svc, name: name.trim() || svc.name, price: Number(price) || svc.price })}
-        >
-          {t("save")}
-        </button>
-        <button className="btn btn-danger !py-1 !px-2 text-xs" onClick={onDelete} title={t("deleteService")}>
-          <Icon name="trash" />
-        </button>
+    <Modal
+      open
+      onClose={onCancel}
+      title={isNew ? t("addService") : t("editService")}
+      size="sm"
+      footer={
+        <>
+          {!isNew && (
+            <button className="btn btn-danger mr-auto" onClick={onDelete}>
+              <Icon name="trash" /> {t("delete")}
+            </button>
+          )}
+          <button className="btn btn-secondary" onClick={onCancel}>{t("cancel")}</button>
+          <button
+            className="btn btn-primary"
+            onClick={() => onSave({ ...service, name: name.trim() || service.name, price: Number(price) || service.price })}
+          >
+            <Icon name="save" /> {t("save")}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <div>
+          <div className="label mb-1">{t("serviceName")}</div>
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("serviceName")} autoFocus />
+        </div>
+        <div>
+          <div className="label mb-1">{t("servicePrice")} (Rp)</div>
+          <input
+            className="input num"
+            value={price}
+            inputMode="numeric"
+            onChange={(e) => setPrice(e.target.value.replace(/[^0-9]/g, ""))}
+            placeholder="0"
+          />
+        </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -710,11 +813,18 @@ function CustomEntry({
   useOverlayMotion(overlayRef, true);
   useDialogAccessibility(overlayRef, true, onCancel);
   return (
-    <div ref={overlayRef} className="fixed inset-0 z-40 backdrop flex items-end md:items-center justify-center no-print p-0 md:p-4" onClick={onCancel}>
-      <div className="card motion-panel w-full max-w-sm sheet md:!rounded-2xl overflow-hidden" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={t("addCustomItem")} tabIndex={-1}>
-        <div className="px-5 py-4 flex items-center justify-between border-b" style={{ borderColor: "var(--line)" }}>
+    <div ref={overlayRef} className="fixed inset-0 z-50 backdrop flex items-end md:items-center justify-center no-print p-0 md:p-4" onClick={onCancel}>
+      <div
+        className="card motion-panel w-full max-w-sm sheet md:!rounded-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("addCustomItem")}
+        tabIndex={-1}
+      >
+        <div className="px-5 py-3.5 flex items-center justify-between border-b" style={{ borderColor: "var(--line)" }}>
           <h3 className="font-semibold">{t("addCustomItem")}</h3>
-          <button className="btn btn-ghost !p-2" onClick={onCancel} aria-label={t("close")}><Icon name="xmark" /></button>
+          <button className="icon-btn" onClick={onCancel} aria-label={t("close")}><Icon name="xmark" /></button>
         </div>
         <div className="p-5 space-y-3">
           <div>

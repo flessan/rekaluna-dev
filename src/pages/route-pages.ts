@@ -6,3 +6,4 @@ export const PriceDeskPage = lazy(() => import("../features/pricedesk/PriceDeskP
 export const ResourcesPage = lazy(() => import("./Resources"));
 export const SupportPage = lazy(() => import("./Support"));
 export const AboutPage = lazy(() => import("./About"));
+export const SettingsPage = lazy(() => import("./Settings"));
