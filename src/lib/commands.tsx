@@ -1,3 +1,4 @@
+/* oxlint-disable react/only-export-components -- the provider and its hook belong together */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { useStorage } from "./storage-hooks";
@@ -129,7 +130,9 @@ export function CommandProvider({
       { id: "go-resources", label: t("openResourceCenter"), icon: "folder", group: t("navigation"), keywords: ["resources", "driver", "pdf"], run: (c) => c.navigate("/resources") },
       { id: "go-support", label: t("openSupportDonate"), icon: "heart", group: t("navigation"), keywords: ["donate", "support"], run: (c) => c.navigate("/support") },
       { id: "go-about", label: t("aboutRekalunaCommand"), icon: "info", group: t("navigation"), run: (c) => c.navigate("/about") },
-      { id: "open-settings", label: t("openSettings"), icon: "gear", group: t("appGroup"), keywords: ["settings", "preferences"], run: (c) => c.openModal("settings") },
+      { id: "open-settings", label: t("openSettings"), icon: "gear", group: t("appGroup"), keywords: ["settings", "preferences"], run: (c) => c.navigate("/settings") },
+      { id: "open-shortcuts", label: t("shortcutsSection"), icon: "keyboard", group: t("appGroup"), keywords: ["keyboard", "shortcut", "pintasan"], run: (c) => c.navigate("/settings#shortcuts") },
+      { id: "open-photo-sheet", label: t("photoSheet"), icon: "image", group: t("quickActionsGroup"), keywords: ["photo", "sheet", "lembar", "grid"], run: (c) => c.navigate("/print?tool=photo-sheet") },
       { id: "trigger-print", label: t("triggerPrintCommand"), icon: "print", group: t("quickActionsGroup"), run: requestSheetPrint },
       { id: "paste-image", label: t("pasteImageCommand"), icon: "paste", group: t("quickActionsGroup"), keywords: ["clipboard", "paste"], run: (c) => c.navigate("/print") },
     ];

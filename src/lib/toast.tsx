@@ -1,3 +1,4 @@
+/* oxlint-disable react/only-export-components -- the provider and its hook belong together */
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { animate } from "animejs/animation";
 import { createScope } from "animejs/scope";
@@ -83,10 +84,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                     : "rgba(156,28,38,0.1)",
                 color:
                   t.kind === "success"
-                    ? "#16a34a"
+                    ? "var(--ok)"
                     : t.kind === "error"
-                    ? "#b42318"
-                    : "#9C1C26",
+                    ? "var(--danger)"
+                    : "var(--brand)",
               }}
             >
               <Icon name={t.kind === "success" ? "circle-check" : t.kind === "error" ? "circle-exclamation" : "circle-info"} size="xs" />

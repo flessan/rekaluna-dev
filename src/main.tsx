@@ -1,3 +1,4 @@
+/* oxlint-disable react/only-export-components -- the entry file mounts the app directly */
 import { StrictMode, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
@@ -5,7 +6,6 @@ import "./index.css";
 import "@fortawesome/fontawesome-svg-core/styles.css";
 import { config } from "@fortawesome/fontawesome-svg-core";
 import { AppShell } from "./components/AppShell";
-import { SettingsModal } from "./components/SettingsModal";
 import { MobileSearch, MoreSheet } from "./components/MobileSheets";
 import { CommandProvider } from "./lib/commands";
 import { ToastProvider } from "./lib/toast";
@@ -20,6 +20,7 @@ import {
   ResourcesPage,
   SupportPage,
   AboutPage,
+  SettingsPage,
 } from "./pages/route-pages";
 
 // Prevent FontAwesome from auto-inserting CSS (we already import it)
@@ -90,12 +91,12 @@ function App() {
               <Route path="/resources" element={<ResourcesPage />} />
               <Route path="/support" element={<SupportPage />} />
               <Route path="/about" element={<AboutPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
         </AppShell>
 
-        <SettingsModal open={modal === "settings"} onClose={closeModal} />
         <MobileSearch open={modal === "mobile-search"} onClose={closeModal} />
         <MoreSheet open={modal === "more"} onClose={closeModal} onOpenModal={openModal} />
 
@@ -110,7 +111,10 @@ function NotFound() {
   const { t } = useI18n();
   return (
     <div className="max-w-xl mx-auto text-center py-20">
-      <div className="w-16 h-16 mx-auto rounded-2xl flex items-center justify-center mb-4" style={{ background: "color-mix(in srgb, var(--brand) 10%, transparent)", color: "var(--brand)" }}>
+      <div
+        className="w-14 h-14 mx-auto rounded-2xl flex items-center justify-center mb-4"
+        style={{ background: "var(--brand-soft)", color: "var(--brand-text)" }}
+      >
         <Icon name="circle-exclamation" size="lg" />
       </div>
       <h1 className="text-2xl font-bold">{t("notFound")}</h1>

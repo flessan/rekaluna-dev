@@ -3,7 +3,6 @@ import { BottomSheet } from "./Modal";
 import { Icon } from "../lib/icons";
 import { registry } from "../lib/commands";
 import { useNavigate } from "react-router-dom";
-import { useStorage } from "../lib/storage-hooks";
 import { storage } from "../lib/storage";
 import { useI18n } from "../lib/i18n";
 
@@ -11,7 +10,6 @@ export function MobileSearch({ open, onClose }: { open: boolean; onClose: () => 
   const [q, setQ] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const nav = useNavigate();
-  const { data } = useStorage();
   const { t } = useI18n();
 
   useEffect(() => {
@@ -20,19 +18,25 @@ export function MobileSearch({ open, onClose }: { open: boolean; onClose: () => 
     return () => window.cancelAnimationFrame(frame);
   }, [open]);
 
-  const commands = useMemo(() => registry.search(q), [q, data]);
+  const commands = useMemo(() => registry.search(q), [q]);
 
   return (
     <BottomSheet open={open} onClose={onClose} title={t("searchTools")}>
-      <div className="flex items-center gap-2 border rounded-xl px-3 py-2 mb-3" style={{ borderColor: "var(--line)" }}>
+      <div className="flex items-center gap-2 border rounded-lg px-3 py-2 mb-3" style={{ borderColor: "var(--line)" }}>
         <Icon name="search" className="text-muted" />
         <input
           ref={inputRef}
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder={t("searchTools")}
-          className="flex-1 bg-transparent outline-none text-sm"
+          aria-label={t("searchTools")}
+          className="flex-1 bg-transparent outline-none text-sm min-w-0"
         />
+        {q && (
+          <button className="icon-btn !w-8 !h-8" onClick={() => setQ("")} aria-label={t("close")}>
+            <Icon name="xmark" size="sm" />
+          </button>
+        )}
       </div>
       <div className="pb-6 space-y-1">
         {commands.length === 0 && (
@@ -55,16 +59,19 @@ export function MobileSearch({ open, onClose }: { open: boolean; onClose: () => 
               });
               onClose();
             }}
-            className="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-[rgba(26,26,27,0.04)] text-left"
+            className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-[color:var(--surface-3)] text-left"
           >
-            <span className="w-9 h-9 rounded-lg flex items-center justify-center text-white" style={{ background: "var(--brand)" }}>
+            <span
+              className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+              style={{ background: "var(--brand-soft)", color: "var(--brand-text)" }}
+            >
               <Icon name={c.icon} />
             </span>
-            <span className="flex-1">
-              <div className="text-sm font-medium">{c.label}</div>
-              {c.hint && <div className="text-[11px] text-muted">{c.hint} · {c.group}</div>}
+            <span className="flex-1 min-w-0">
+              <span className="block text-sm font-medium truncate">{c.label}</span>
+              {c.hint && <span className="block text-[11px] text-muted truncate">{c.hint} · {c.group}</span>}
             </span>
-            <Icon name="chevron-right" className="text-muted" />
+            <Icon name="chevron-right" className="text-muted shrink-0" />
           </button>
         ))}
       </div>
@@ -75,11 +82,10 @@ export function MobileSearch({ open, onClose }: { open: boolean; onClose: () => 
 export function MoreSheet({
   open,
   onClose,
-  onOpenModal,
 }: {
   open: boolean;
   onClose: () => void;
-  onOpenModal: (id: string) => void;
+  onOpenModal?: (id: string) => void;
 }) {
   const nav = useNavigate();
   const { t } = useI18n();
@@ -90,9 +96,9 @@ export function MoreSheet({
   return (
     <BottomSheet open={open} onClose={onClose} title={t("more")}>
       <div className="pb-6">
-        <div className="grid grid-cols-4 gap-2 mb-3">
-          <ActionTile icon="gear" label={t("settings")} onClick={() => { onOpenModal("settings"); onClose(); }} />
-          <ActionTile icon="keyboard" label={t("shortcuts")} onClick={() => { onOpenModal("shortcuts"); onClose(); }} />
+        <div className="grid grid-cols-4 gap-2 mb-4">
+          <ActionTile icon="gear" label={t("settings")} onClick={() => go("/settings")} />
+          <ActionTile icon="keyboard" label={t("shortcuts")} onClick={() => go("/settings#shortcuts")} />
           <ActionTile icon="heart" label={t("support")} onClick={() => go("/support")} />
           <ActionTile icon="circle-info" label={t("about")} onClick={() => go("/about")} />
         </div>
@@ -101,7 +107,8 @@ export function MoreSheet({
           <RowItem icon="house" label={t("workspace")} onClick={() => go("/")} />
           <RowItem icon="print" label={t("quickPrint")} onClick={() => go("/print")} />
           <RowItem icon="calculator" label={t("priceDesk")} onClick={() => go("/price")} />
-          <RowItem icon="folder" label={t("resourceCenter")} onClick={() => go("/resources")} last />
+          <RowItem icon="folder" label={t("resourceCenter")} onClick={() => go("/resources")} />
+          <RowItem icon="gear" label={t("settings")} onClick={() => go("/settings")} last />
         </div>
       </div>
     </BottomSheet>
@@ -110,11 +117,14 @@ export function MoreSheet({
 
 function ActionTile({ icon, label, onClick }: { icon: string; label: string; onClick: () => void }) {
   return (
-    <button onClick={onClick} className="flex flex-col items-center gap-1 p-3 rounded-xl hover:bg-[rgba(26,26,27,0.04)]">
-      <span className="w-11 h-11 rounded-xl flex items-center justify-center text-white" style={{ background: "var(--brand)" }}>
+    <button onClick={onClick} className="flex flex-col items-center gap-1.5 p-3 rounded-lg hover:bg-[color:var(--surface-3)]">
+      <span
+        className="w-11 h-11 rounded-lg flex items-center justify-center"
+        style={{ background: "var(--brand-soft)", color: "var(--brand-text)" }}
+      >
         <Icon name={icon} />
       </span>
-      <span className="text-[11px]">{label}</span>
+      <span className="text-[11px] text-center leading-tight">{label}</span>
     </button>
   );
 }
@@ -123,7 +133,7 @@ function RowItem({ icon, label, onClick, last }: { icon: string; label: string; 
   return (
     <button
       onClick={onClick}
-      className={`w-full flex items-center gap-3 px-4 py-3 text-sm text-left hover:bg-[rgba(26,26,27,0.03)] ${last ? "" : "border-b"}`}
+      className={`w-full flex items-center gap-3 px-4 py-3.5 text-sm text-left hover:bg-[color:var(--surface-3)] ${last ? "" : "border-b"}`}
       style={{ borderColor: "var(--line)" }}
     >
       <Icon name={icon} className="text-muted" />

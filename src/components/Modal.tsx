@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { useOverlayMotion } from "../lib/motion";
 import { useDialogAccessibility } from "../lib/dialog-accessibility";
 import { Icon } from "../lib/icons";
+import { useI18n } from "../lib/i18n";
 
 interface ModalProps {
   open: boolean;
@@ -14,6 +15,7 @@ interface ModalProps {
 
 export function Modal({ open, onClose, title, children, size = "md", footer }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
+  const { t } = useI18n();
   useOverlayMotion(overlayRef, open);
   useDialogAccessibility(overlayRef, open, onClose);
 
@@ -23,7 +25,7 @@ export function Modal({ open, onClose, title, children, size = "md", footer }: M
   return (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-40 backdrop flex items-end md:items-center justify-center no-print"
+      className="fixed inset-0 z-50 backdrop flex items-end md:items-center justify-center no-print"
       onClick={onClose}
     >
       <div
@@ -34,12 +36,12 @@ export function Modal({ open, onClose, title, children, size = "md", footer }: M
         aria-label={title}
         tabIndex={-1}
       >
-        <div className="flex items-center justify-between px-5 py-4 border-b" style={{ borderColor: "var(--line)" }}>
-          <h2 className="text-base font-semibold">{title}</h2>
+        <div className="flex items-center justify-between px-5 py-3.5 border-b" style={{ borderColor: "var(--line)" }}>
+          <h2 className="text-[15px] font-semibold">{title}</h2>
           <button
-            className="btn btn-ghost !p-2"
+            className="icon-btn"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={t("close")}
           >
             <Icon name="xmark" />
           </button>
@@ -64,6 +66,7 @@ interface SheetProps {
 
 export function BottomSheet({ open, onClose, title, children }: SheetProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
+  const { t } = useI18n();
   useOverlayMotion(overlayRef, open);
   useDialogAccessibility(overlayRef, open, onClose);
 
@@ -71,7 +74,7 @@ export function BottomSheet({ open, onClose, title, children }: SheetProps) {
   return (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-40 backdrop flex items-end no-print"
+      className="fixed inset-0 z-50 backdrop flex items-end no-print"
       onClick={onClose}
     >
       <div
@@ -83,12 +86,12 @@ export function BottomSheet({ open, onClose, title, children }: SheetProps) {
         tabIndex={-1}
       >
         <div className="pt-2.5 pb-1 flex justify-center">
-          <span className="w-10 h-1.5 rounded-full" style={{ background: "var(--line)" }} />
+          <span className="w-10 h-1.5 rounded-full" style={{ background: "var(--line-strong)" }} />
         </div>
         {title && (
           <div className="px-5 pt-2 pb-3 flex items-center justify-between">
             <h3 className="font-semibold">{title}</h3>
-            <button className="btn btn-ghost !p-2" onClick={onClose} aria-label="Close">
+            <button className="icon-btn" onClick={onClose} aria-label={t("close")}>
               <Icon name="xmark" />
             </button>
           </div>

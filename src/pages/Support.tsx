@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "../lib/icons";
 import { usePageMotion } from "../lib/motion";
 import { useToast } from "../lib/toast";
@@ -7,26 +7,32 @@ import { useI18n } from "../lib/i18n";
 export default function SupportPage() {
   const toast = useToast();
   const { t } = useI18n();
-  const donateLink = new URL("/donate", window.location.origin).toString();
+  const [donateLink, setDonateLink] = useState("/donate");
+  useEffect(() => {
+    setDonateLink(new URL("/donate", window.location.origin).toString());
+  }, []);
   const pageRef = useRef<HTMLDivElement>(null);
   usePageMotion(pageRef, "support");
 
   return (
-    <div ref={pageRef} className="max-w-3xl mx-auto">
-      <div className="card p-6 md:p-10 text-center motion-enter">
-        <div className="w-14 h-14 mx-auto rounded-2xl flex items-center justify-center text-white mb-4" style={{ background: "var(--brand)" }}>
+    <div ref={pageRef} className="max-w-2xl mx-auto">
+      <section className="card p-6 md:p-8 text-center motion-enter">
+        <span
+          className="w-12 h-12 mx-auto rounded-xl flex items-center justify-center text-white mb-4"
+          style={{ background: "var(--brand)" }}
+        >
           <Icon name="heart" size="lg" />
-        </div>
+        </span>
         <h1 className="text-2xl md:text-3xl font-bold tracking-tight">{t("supportTitle")}</h1>
-        <p className="mt-3 text-sm md:text-base text-muted leading-relaxed max-w-xl mx-auto">
-{t("supportIntro")}
+        <p className="mt-3 text-sm md:text-[15px] text-muted leading-relaxed max-w-lg mx-auto">
+          {t("supportIntro")}
         </p>
-        <p className="mt-2 text-sm md:text-base text-muted leading-relaxed max-w-xl mx-auto">
-{t("supportNoObligation")}<br />{t("thankYou")}
+        <p className="mt-2 text-sm text-muted leading-relaxed max-w-lg mx-auto">
+          {t("supportNoObligation")} {t("thankYou")}
         </p>
 
-        <div className="mt-6 inline-block rounded-2xl border p-4" style={{ borderColor: "var(--line)", background: "#fff" }}>
-          <div className="w-56 h-56 mx-auto bg-white">
+        <div className="mt-6 inline-block rounded-2xl border p-4" style={{ borderColor: "var(--line)", background: "var(--surface)" }}>
+          <div className="w-56 h-56 mx-auto bg-white rounded-md">
             <img
               src="/qris.svg"
               alt="QRIS donation code"
@@ -37,7 +43,7 @@ export default function SupportPage() {
             />
           </div>
           <div className="mt-3 flex items-center justify-center gap-2 text-xs text-muted">
-            <span className="chip">QRIS</span>
+            <span className="chip">{t("qris")}</span>
             <span>{t("scanQris")}</span>
           </div>
         </div>
@@ -57,10 +63,10 @@ export default function SupportPage() {
           </a>
         </div>
 
-        <div className="mt-8 text-[12px] text-muted max-w-lg mx-auto leading-relaxed">
-{t("contributionLine")}
+        <div className="mt-8 text-[12.5px] text-muted max-w-lg mx-auto leading-relaxed">
+          {t("contributionLine")}
         </div>
-      </div>
+      </section>
     </div>
   );
 }
