@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { createPortal } from "react-dom";
+import PdfPagePicker from "./PdfPagePicker";
+import { paginate } from "./sheetSequence";
 import { Icon } from "../../lib/icons";
 import { useStorage } from "../../lib/storage-hooks";
 import type { PhotoSheetPrefs } from "../../lib/storage";
@@ -11,7 +13,10 @@ interface PhotoImage {
   src: string;
   width: number;
   height: number;
+  pdfPage?: number;
 }
+
+const toMm = (points: number) => (points * 25.4 / 72).toFixed(4);
 
 const PAPER_MM: Record<PhotoSheetPrefs["paper"], { width: number; height: number }> = {
   A4: { width: 210, height: 297 },
@@ -127,7 +132,17 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
   const { t } = useI18n();
   const settings = data.settings.photoSheet;
   const [images, setImages] = useState<PhotoImage[]>([]);
-  const [pageIndex, setPageIndex] = useState(0);
+  const [selectedPage, setPageIndex] = useState(0);
+  const [pdfFiles, setPdfFiles] = useState<{ id: string; file: File }[]>([]);
+  const [originalPdfSize, setOriginalPdfSize] = useState(false);
+  const urls = useRef(new Set<string>());
+  useEffect(() => {
+    const allUrls = urls.current;
+    return () => {
+      allUrls.forEach((url) => URL.revokeObjectURL(url));
+      allUrls.clear();
+    };
+  }, []);
   const [dragOver, setDragOver] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -156,8 +171,13 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
   const paperHeight = settings.orientation === "portrait" ? paperBase.height : paperBase.width;
   const columns = gridColumns(settings.perPage, settings.orientation);
   const rows = Math.ceil(settings.perPage / columns);
-  const pageCount = Math.ceil(images.length / settings.perPage);
-  const currentImages = images.slice(pageIndex * settings.perPage, (pageIndex + 1) * settings.perPage);
+  const sheets = useMemo(() => paginate(images, settings.perPage), [images, settings.perPage]);
+  const pageCount = sheets.length;
+  const pageIndex = Math.min(selectedPage, Math.max(0, pageCount - 1));
+  const currentSheet = sheets[pageIndex];
+  const currentPdf = currentSheet && "pdf" in currentSheet ? currentSheet.pdf : undefined;
+  const currentImages = currentSheet && "photos" in currentSheet ? currentSheet.photos : [];
+  const hasPdf = images.some((image) => image.pdfPage !== undefined);
   const innerWidth = paperWidth - 10;
   const innerHeight = paperHeight - 10;
   const gap = settings.advancedMode ? Math.max(0, Math.min(20, settings.gap)) : 3;
@@ -166,15 +186,18 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
   const pageNumbers = useMemo(() => Array.from({ length: pageCount }, (_, index) => index), [pageCount]);
 
   const addFiles = async (files: File[]) => {
-    const selected = files.filter((file) => file.type.startsWith("image/"));
+    const pdfs = files.filter((file) => file.type === "application/pdf" || /\.pdf$/i.test(file.name));
+    if (pdfs.length) setPdfFiles((current) => [...current, ...pdfs.map((file) => ({ file, id: makeId() }))]);
+    const selected = files.filter((file) => !pdfs.includes(file) && file.type.startsWith("image/"));
     if (!selected.length) return;
     const loaded = (await Promise.all(selected.map((file) => readPhoto(file).catch(() => null))))
       .filter((item): item is PhotoImage => item !== null);
     if (!loaded.length) return;
 
     setImages((current) => [...current, ...loaded]);
-    setPageIndex((current) => Math.min(current, Math.floor((images.length + loaded.length - 1) / settings.perPage)));
   };
+
+  const skipPdf = () => setPdfFiles((current) => current.slice(1));
 
   const moveImage = (from: number, to: number) => {
     setImages((current) => {
@@ -187,9 +210,13 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
   };
 
   const removeImage = (index: number) => {
-    const nextLength = Math.max(0, images.length - 1);
+    const target = images[index];
+    if (target?.pdfPage !== undefined) {
+      URL.revokeObjectURL(target.src);
+      urls.current.delete(target.src);
+    }
     setImages((current) => current.filter((_, itemIndex) => itemIndex !== index));
-    setPageIndex((page) => Math.min(page, Math.max(0, Math.ceil(nextLength / settings.perPage) - 1)));
+    setPageIndex(pageIndex);
   };
 
   const handleInput = (event: ChangeEvent<HTMLInputElement>) => {
@@ -215,7 +242,7 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
   };
 
   const printSheets = async () => {
-    if (!images.length || isPrinting) return;
+    if (!images.length || isPrinting || pdfFiles.length) return;
     setIsPrinting(true);
 
     const frame = document.createElement("iframe");
@@ -234,8 +261,20 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
     }
 
     const pages: string[] = [];
-    for (let page = 0; page < pageCount; page += 1) {
-      const pageImages = images.slice(page * settings.perPage, (page + 1) * settings.perPage);
+    let namedPages = "";
+    for (const [page, sheet] of sheets.entries()) {
+      if ("pdf" in sheet) {
+        const { pdf } = sheet;
+        const width = originalPdfSize ? toMm(pdf.width) : String(paperWidth);
+        const height = originalPdfSize ? toMm(pdf.height) : String(paperHeight);
+        const name = "pdf-sheet-" + page;
+        if (originalPdfSize) namedPages += "@page " + name + "{size:" + width + "mm " + height + "mm;margin:0}";
+        pages.push('<section class="sheet-page pdf-sheet" style="width:' + width + 'mm;height:' + height + 'mm;padding:' +
+          (originalPdfSize ? "0;page:" + name : "5mm") + '"><img src="' + escapeAttribute(pdf.src) +
+          '" alt="' + escapeAttribute(pdf.name) + '"></section>');
+        continue;
+      }
+      const pageImages = sheet.photos;
       const cells = Array.from({ length: settings.perPage }, (_, index) => {
         const image = pageImages[index];
         if (!image) {
@@ -251,9 +290,9 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
     }
 
     const printStyles =
-      "@page{size:" + paperWidth + "mm " + paperHeight + "mm;margin:0}" +
+      "@page{size:" + paperWidth + "mm " + paperHeight + "mm;margin:0}" + namedPages +
       "*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}" +
-      "html,body{margin:0!important;padding:0!important;width:" + paperWidth + "mm;background:#fff!important}" +
+      "html,body{margin:0!important;padding:0!important;background:#fff!important}" +
       "body{font-family:Arial,sans-serif}" +
       ".sheet-page{width:" + paperWidth + "mm;height:" + paperHeight + "mm;padding:5mm;overflow:hidden;break-after:page;page-break-after:always;background:#fff}" +
       ".sheet-page:last-child{break-after:auto;page-break-after:auto}" +
@@ -262,6 +301,7 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
       ".photo-cell.cut-lines{border:.18mm solid #777}" +
       ".photo-cell.empty{border:1px dashed #d7dce0;background:#fafafa}" +
       ".photo-cell img{display:block}" +
+      ".pdf-sheet{display:flex;align-items:center;justify-content:center}.pdf-sheet img{display:block;width:100%;height:100%;object-fit:contain}" +
       "@media screen{body{background:#fff}}";
 
     printDocument.open();
@@ -323,36 +363,47 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
           </div>
           <div className="min-w-0 flex-1">
             <h2 className="font-semibold text-base">{t("photoSheet")}</h2>
-            <p className="text-xs text-muted">{t("photoSheetHint")}</p>
+            <p className="text-xs text-muted">{t("pdfStartHint")}</p>
           </div>
           {images.length > 0 && (
             <button className="btn btn-secondary !py-2 !px-3 text-xs" onClick={() => inputRef.current?.click()}>
-              <Icon name="plus" /> {t("addPhotos")}
+              <Icon name="plus" /> {t("pdfAddFiles")}
             </button>
           )}
           <button className="btn btn-ghost !p-2" onClick={onClose} aria-label={t("close")} disabled={isPrinting}><Icon name="xmark" /></button>
         </header>
 
         <div className="min-h-0 overflow-y-auto p-3 md:p-5">
-          {images.length === 0 ? (
+          {!!pdfFiles.length && (
+            <PdfPagePicker key={pdfFiles[0].id} file={pdfFiles[0].file} onSkip={skipPdf} onInsert={(pages) => {
+              const entries = pages.map((page) => {
+                urls.current.add(page.src);
+                return { id: makeId(), name: pdfFiles[0].file.name + " · " + t("page") + " " + page.number,
+                  src: page.src, width: page.width, height: page.height, pdfPage: page.number };
+              });
+              setImages((current) => [...current, ...entries]);
+              skipPdf();
+            }} />
+          )}
+          {images.length === 0 ? (!pdfFiles.length && (
             <div className={"min-h-[390px] rounded-2xl border-2 border-dashed flex flex-col items-center justify-center text-center p-6 transition-snappy " + (dragOver ? "border-[color:var(--brand)] bg-[rgba(156,28,38,.05)]" : "border-[color:var(--line)]")} style={{ background: dragOver ? undefined : "var(--surface)" }}>
               <div className="w-16 h-16 rounded-2xl flex items-center justify-center mb-4" style={{ background: "rgba(156,28,38,.08)", color: "var(--brand)" }}>
                 <Icon name="image" size="2xl" />
               </div>
-              <h3 className="text-lg font-semibold">{t("photoSheetAddFirst")}</h3>
-              <p className="text-sm text-muted max-w-sm mt-2">{t("photoSheetAddHint")}</p>
+              <h3 className="text-lg font-semibold">{t("pdfStartTitle")}</h3>
+              <p className="text-sm text-muted max-w-sm mt-2">{t("pdfStartHint")}</p>
               <button className="btn btn-primary mt-5 px-5 py-3" onClick={() => inputRef.current?.click()}>
-                <Icon name="plus" /> {t("addPhotos")}
+                <Icon name="plus" /> {t("pdfAddFiles")}
               </button>
-              <p className="text-xs text-muted mt-3">{t("dropPhotos")}</p>
+              <p className="text-xs text-muted mt-3">{t("pdfDropFiles")}</p>
             </div>
-          ) : (
+          )) : (
             <div className="grid grid-cols-1 md:grid-cols-[300px_minmax(0,1fr)] gap-4 items-start">
               <section className="space-y-3 min-w-0">
                 <div className="card p-3 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="font-semibold text-sm">{t("photoSheetSettings")}</h3>
-                    <span className="chip">{images.length} {t("images")}</span>
+                    <span className="chip">{images.length} {t(hasPdf ? "pdfItems" : "images")}</span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
@@ -448,11 +499,11 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
 
                 <div className="card p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-semibold text-sm">{t("photoOrder")}</h3>
+                    <h3 className="font-semibold text-sm">{t(hasPdf ? "pdfPrintOrder" : "photoOrder")}</h3>
                     <span className="text-xs text-muted num">{images.length}</span>
                   </div>
-                  <p className="text-[11px] text-muted">{t("reorderHint")}</p>
-                  <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
+                  <p className="text-[11px] text-muted">{t(hasPdf ? "pdfReorderHint" : "reorderHint")}</p>
+                  <div className={"grid gap-2 " + (hasPdf ? "grid-cols-3" : "grid-cols-4 sm:grid-cols-5")}>
                     {images.map((image, index) => (
                       <div
                         key={image.id}
@@ -474,17 +525,18 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
                         title={image.name}
                       >
                         <img src={image.src} alt={image.name} draggable={false} className="w-full h-full object-contain" />
+                        {image.pdfPage !== undefined && <span className="absolute inset-x-0 top-7 text-center text-[9px] font-bold text-white bg-slate-800/85">PDF · {image.pdfPage}</span>}
                         <span className="absolute left-1 top-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold bg-black/65 text-white">{index + 1}</span>
                         <button
                           type="button"
                           className="absolute right-1 top-1 w-6 h-6 rounded-full bg-white/95 text-slate-700 flex items-center justify-center shadow-sm"
-                          title={t("removePhoto")}
-                          aria-label={t("removePhoto") + " " + image.name}
+                          title={t(hasPdf ? "pdfRemoveItem" : "removePhoto")}
+                          aria-label={t(hasPdf ? "pdfRemoveItem" : "removePhoto") + " " + image.name}
                           onClick={() => removeImage(index)}
                         >
                           <Icon name="xmark" size="xs" />
                         </button>
-                        {settings.advancedMode && (
+                        {(settings.advancedMode || hasPdf) && (
                           <div className="absolute inset-x-1 bottom-1 flex justify-between gap-1">
                             <button type="button" className="w-6 h-6 rounded-md bg-white/95 text-slate-700 flex items-center justify-center disabled:opacity-30" aria-label={t("moveUp")} disabled={index === 0} onClick={() => moveImage(index, index - 1)}><Icon name="chevron-left" size="xs" /></button>
                             <button type="button" className="w-6 h-6 rounded-md bg-white/95 text-slate-700 flex items-center justify-center disabled:opacity-30" aria-label={t("moveDown")} disabled={index === images.length - 1} onClick={() => moveImage(index, index + 1)}><Icon name="chevron-right" size="xs" /></button>
@@ -500,19 +552,31 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <h3 className="font-semibold text-sm">{t("sheetPreview")}</h3>
-                    <p className="text-xs text-muted mt-0.5">{images.length} {t("images")} · {pageCount} {t("pages")}</p>
+                    <p className="text-xs text-muted mt-0.5">{images.length} {t(hasPdf ? "pdfItems" : "images")} · {pageCount} {t("pages")}</p>
                   </div>
                   {pageCount > 1 && (
                     <div className="flex items-center gap-1 shrink-0">
-                      <button className="btn btn-ghost !p-1.5" aria-label={t("previousPage")} disabled={pageIndex === 0} onClick={() => setPageIndex((index) => Math.max(0, index - 1))}><Icon name="chevron-left" /></button>
+                      <button className="btn btn-ghost !p-1.5" aria-label={t("previousPage")} disabled={pageIndex === 0} onClick={() => setPageIndex(Math.max(0, pageIndex - 1))}><Icon name="chevron-left" /></button>
                       <span className="text-xs num whitespace-nowrap">{pageIndex + 1} / {pageCount}</span>
-                      <button className="btn btn-ghost !p-1.5" aria-label={t("nextPage")} disabled={pageIndex >= pageCount - 1} onClick={() => setPageIndex((index) => Math.min(pageCount - 1, index + 1))}><Icon name="chevron-right" /></button>
+                      <button className="btn btn-ghost !p-1.5" aria-label={t("nextPage")} disabled={pageIndex >= pageCount - 1} onClick={() => setPageIndex(Math.min(pageCount - 1, pageIndex + 1))}><Icon name="chevron-right" /></button>
                     </div>
                   )}
                 </div>
 
+                {hasPdf && (
+                  <label className="flex items-start gap-2 text-xs">
+                    <input className="mt-0.5" type="checkbox" checked={originalPdfSize} onChange={(event) => setOriginalPdfSize(event.target.checked)} />
+                    <span>{t("pdfOriginalSize")} <span className="block text-muted">{t("pdfSizeHint")}</span></span>
+                  </label>
+                )}
                 <div className="rounded-xl p-3 md:p-4 flex justify-center overflow-auto" style={{ background: "color-mix(in srgb, var(--canvas) 86%, var(--ink))", minHeight: 280 }}>
-                  <div
+                  {currentPdf ? (
+                    <div className="shrink-0 bg-white shadow-lg flex items-center justify-center"
+                      style={{ width: "min(100%, 480px)", aspectRatio: originalPdfSize ? currentPdf.width + " / " + currentPdf.height : paperWidth + " / " + paperHeight,
+                        padding: originalPdfSize ? 0 : "2.38%" }}>
+                      <img className="w-full h-full object-contain" src={currentPdf.src} alt={currentPdf.name} draggable={false} />
+                    </div>
+                  ) : <div
                     className="shrink-0 bg-white shadow-lg"
                     style={{
                       width: "min(100%, 620px)",
@@ -538,7 +602,7 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
                         emptyLabel="+"
                       />
                     ))}
-                  </div>
+                  </div>}
                 </div>
 
                 {pageNumbers.length > 1 && (
@@ -555,11 +619,11 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
                 )}
 
                 <div className="rounded-lg p-3 text-xs leading-relaxed" style={{ background: "var(--canvas)", color: "var(--muted)" }}>
-                  <Icon name="object-group" className="mr-1" />{t("photoSheetPrintNote")}
+                  <Icon name="object-group" className="mr-1" />{t(hasPdf ? "pdfPrintNote" : "photoSheetPrintNote")}
                 </div>
                 <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
-                  <span className="text-xs text-muted">{t("photoSheetLocalNote")}</span>
-                  <button className="btn btn-primary shrink-0 !py-3" onClick={() => void printSheets()} disabled={!images.length || isPrinting}>
+                  <span className="text-xs text-muted">{t(hasPdf ? "pdfLocalNote" : "photoSheetLocalNote")}</span>
+                  <button className="btn btn-primary shrink-0 !py-3" onClick={() => void printSheets()} disabled={!images.length || isPrinting || !!pdfFiles.length}>
                     <Icon name="print" /> {isPrinting ? t("loading") : printLabel}
                   </button>
                 </div>
@@ -567,7 +631,7 @@ export default function PhotoSheetBuilder({ open, onClose }: { open: boolean; on
             </div>
           )}
         </div>
-        <input ref={inputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleInput} />
+        <input ref={inputRef} type="file" accept="image/*,application/pdf,.pdf" multiple className="hidden" onChange={handleInput} />
       </div>
     </div>,
     document.body,

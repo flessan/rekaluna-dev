@@ -101,9 +101,12 @@ export default function QuickPrintPage() {
 
   const [objects, setObjects] = useState<CanvasObject[]>([]);
   const [photoSheetOpen, setPhotoSheetOpen] = useState(false);
+  const photoSheetButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("tool") === "photo-sheet") {
+    // AppShell mounts desktop and mobile routes; only the visible one opens a body portal.
+    if (new URLSearchParams(window.location.search).get("tool") === "photo-sheet"
+      && photoSheetButtonRef.current?.getClientRects().length) {
       setPhotoSheetOpen(true);
     }
   }, []);
@@ -962,7 +965,7 @@ export default function QuickPrintPage() {
             <button className="btn btn-secondary" onClick={() => addFrame()}>
               <Icon name="frame" /> {t("addFrame")}
             </button>
-            <button className="btn btn-secondary" onClick={() => setPhotoSheetOpen(true)}>
+            <button ref={photoSheetButtonRef} className="btn btn-secondary" onClick={() => setPhotoSheetOpen(true)}>
               <Icon name="image" /> {t("photoSheet")}
             </button>
             <span className="text-xs text-muted ml-auto">{t("canvasDropHint")}</span>

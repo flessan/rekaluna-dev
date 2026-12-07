@@ -28,5 +28,7 @@ jobs:
         run: npm run build
       - name: Regression tests
         run: npm run test:orientation
+      - name: Photo Sheet PDF regression tests
+        run: npm run test:photo-sheet
       - name: Lint
         run: npm run lint
